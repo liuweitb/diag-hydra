@@ -1,0 +1,3 @@
+[submodule "hydra_ws/src/hydra_ros"]
+	path = hydra_ws/src/hydra_ros
+	url = git@github.com:MIT-SPARK/Hydra-ROS.git
