@@ -31,3 +31,7 @@
 [submodule "hydra_ws/src/teaser_plusplus"]
 	path = hydra_ws/src/teaser_plusplus
 	url = git@github.com:MIT-SPARK/TEASER-plusplus.git
+[submodule "hydra_ws/src/aws_small_house"]
+	path = hydra_ws/src/aws_small_house
+	url = git@github.com:aws-robotics/aws-robomaker-small-house-world.git
+	branch = ros2
