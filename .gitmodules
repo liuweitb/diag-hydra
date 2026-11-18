@@ -1,3 +1,33 @@
 [submodule "hydra_ws/src/hydra_ros"]
 	path = hydra_ws/src/hydra_ros
 	url = git@github.com:MIT-SPARK/Hydra-ROS.git
+[submodule "hydra_ws/src/config_utilities"]
+	path = hydra_ws/src/config_utilities
+	url = git@github.com:MIT-SPARK/config_utilities.git
+[submodule "hydra_ws/src/hydra"]
+	path = hydra_ws/src/hydra
+	url = git@github.com:MIT-SPARK/Hydra.git
+[submodule "hydra_ws/src/ianvs"]
+	path = hydra_ws/src/ianvs
+	url = git@github.com:MIT-SPARK/Ianvs.git
+[submodule "hydra_ws/src/kimera_pgmo"]
+	path = hydra_ws/src/kimera_pgmo
+	url = git@github.com:MIT-SPARK/Kimera-PGMO.git
+[submodule "hydra_ws/src/kimera_rpgo"]
+	path = hydra_ws/src/kimera_rpgo
+	url = git@github.com:MIT-SPARK/Kimera-RPGO.git
+[submodule "hydra_ws/src/pose_graph_tools"]
+	path = hydra_ws/src/pose_graph_tools
+	url = git@github.com:MIT-SPARK/pose_graph_tools.git
+[submodule "hydra_ws/src/semantic_inference"]
+	path = hydra_ws/src/semantic_inference
+	url = git@github.com:MIT-SPARK/semantic_inference.git
+[submodule "hydra_ws/src/spark_dsg"]
+	path = hydra_ws/src/spark_dsg
+	url = git@github.com:MIT-SPARK/Spark-DSG.git
+[submodule "hydra_ws/src/spatial_hash"]
+	path = hydra_ws/src/spatial_hash
+	url = git@github.com:MIT-SPARK/Spatial-Hash.git
+[submodule "hydra_ws/src/teaser_plusplus"]
+	path = hydra_ws/src/teaser_plusplus
+	url = git@github.com:MIT-SPARK/TEASER-plusplus.git
