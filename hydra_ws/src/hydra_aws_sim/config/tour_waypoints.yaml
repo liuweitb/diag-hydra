@@ -1,0 +1,14 @@
+# (x, y) world-frame waypoints visited in order; A* connects them on the 2D map
+waypoints:
+  - [8.2, 2.0]     # dining room (east, beside table)
+  - [7.0, -2.5]    # east room south
+  - [3.5, -4.0]    # living room south
+  - [2.7, -1.5]    # living room
+  - [1.0, 2.7]     # north room
+  - [3.5, 4.5]     # north room east
+  - [-1.0, 4.5]    # north room west
+  - [-1.0, -2.0]   # hallway
+  - [-5.7, -0.3]   # west room (bedroom)
+  - [-8.5, 2.0]    # west room NW corner
+  - [-5.7, -4.0]   # west room south
+  - [-2.0, -5.0]   # back to centre

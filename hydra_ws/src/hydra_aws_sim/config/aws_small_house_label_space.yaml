@@ -1,0 +1,31 @@
+---
+# generated from hydra_aws_sim/labels.py (ground-truth gz-sim Label plugin ids)
+total_semantic_labels: 23
+dynamic_labels: []
+invalid_labels: []
+object_labels: [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 21, 22]
+surface_places_labels: [1, 16]
+label_names:
+  - {label: 0, name: unknown}
+  - {label: 1, name: floor}
+  - {label: 2, name: wall}
+  - {label: 3, name: ceiling}
+  - {label: 4, name: window}
+  - {label: 5, name: door}
+  - {label: 6, name: bed}
+  - {label: 7, name: sofa}
+  - {label: 8, name: chair}
+  - {label: 9, name: table}
+  - {label: 10, name: cabinet}
+  - {label: 11, name: wardrobe}
+  - {label: 12, name: tv}
+  - {label: 13, name: lamp}
+  - {label: 14, name: painting}
+  - {label: 15, name: appliance}
+  - {label: 16, name: carpet}
+  - {label: 17, name: nightstand}
+  - {label: 18, name: trashcan}
+  - {label: 19, name: decoration}
+  - {label: 20, name: curtain}
+  - {label: 21, name: desk}
+  - {label: 22, name: fitness_equipment}
