@@ -8,5 +8,6 @@ ops:
   - {op: add, uri: BalconyTable_01, x: 3.647, y: -2.735, yaw: 2.976}
   - {op: duplicate, model: Trash_01_001, x: 4.19, y: 1.706, yaw: -2.768}
   - {op: swap, a: ChairA_01_005, b: Ball_01_003}
-  - {op: add, uri: RoomWall_01, x: -3, y: 3.5, yaw: 0}
-  - {op: add, uri: RoomWall_01, x: 5, y: 3.5, yaw: 0}
+  - {op: add, uri: RoomWall_02, x: -3, y: 3.5, yaw: 0}
+  - {op: add, uri: RoomWall_02, x: 5, y: 3.5, yaw: 0}
+  - {op: remove, model: FitnessEquipment_01_001}  
