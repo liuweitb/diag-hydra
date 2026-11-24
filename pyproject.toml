@@ -1,9 +1,33 @@
 [project]
 name = "diag-hydra"
 version = "0.1.0"
-description = "Add your description here"
+description = "Error attribution for scene-graph-based language navigation on Hydra DSGs"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "rosbags>=0.11.9",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pyyaml>=6.0",
+    "pillow>=10.0",
+    "matplotlib>=3.8",
 ]
+
+[project.scripts]
+diag-scene = "diag.scenes.cli:main"
+diag-nav = "diag.nav_cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["diag"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# a sourced ROS 2 env puts its pytest plugins on PYTHONPATH; they need ROS-only deps (lark, ...)
+addopts = "-p no:launch_testing -p no:launch_ros -p no:ament_lint -p no:ament_flake8 -p no:ament_pep257 -p no:ament_copyright -p no:ament_xmllint"

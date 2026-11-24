@@ -6,6 +6,12 @@
 - top-down plot: occupancy map, trajectory, places, objects (detected vs GT), rooms
 
 Usage: summarize_dsg.py <hydra output dir> <world.sdf> <map.yaml> [--plot out.png]
+                        [--gt gt.json] [--json metrics.json]
+
+Works on the base world and on any scene variant. Ground truth comes from the world SDF
+(models inside <!-- --> comments are not simulated and are ignored), or from a variant's
+gt.json (`diag-scene build`), which also provides hand-labelled room polygons: each Hydra room
+is then reported with the ground-truth rooms its places fall in.
 """
 import argparse
 import collections
@@ -28,16 +34,40 @@ LAYERS = {(2, 0): "objects", (2, 97): "agents", (3, 0): "places", (3, 1): "mesh_
 
 
 def gt_objects(world):
-    """(name, label, xy) for every object-class model in the generated world."""
-    text = pathlib.Path(world).read_text()
+    """(name, label, xy) for every active object-class model in the world SDF."""
+    text = re.sub(r"<!--.*?-->", "", pathlib.Path(world).read_text(), flags=re.S)  # commented = not simulated
     out = []
     for name, block in re.findall(r"<model name='([^']+)'>(.*?)</model>", text, flags=re.S):
         label = label_for_model(name)
-        pose = re.search(r"<pose[^>]*>([^<]+)</pose>\s*$", block.strip())
+        tail = block[block.find("</include>"):] if "</include>" in block else block
+        pose = re.search(r"<pose[^>]*>([^<]+)</pose>", tail)   # the model's own pose (not always last)
         if label in OBJECT_LABELS and pose:
             xyz = [float(v) for v in pose.group(1).split()[:3]]
             out.append((name, label, np.array(xyz[:2])))
     return out
+
+
+def gt_from_json(path):
+    gt = json.load(open(path))
+    objs = [(o["id"], o["label"], np.array(o["pose"][:2])) for o in gt["objects"]]
+    return objs, gt.get("rooms", [])
+
+
+def in_polygon(xy, poly):
+    """Even-odd ray casting."""
+    x, y = xy
+    inside = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def true_room(xy, rooms):
+    for r in rooms:
+        if in_polygon(xy, r["polygon"]):
+            return r["id"]
+    return None
 
 
 def main():
@@ -47,7 +77,10 @@ def main():
     ap.add_argument("map_yaml")
     ap.add_argument("--plot", default=None)
     ap.add_argument("--match_radius", type=float, default=1.0)
+    ap.add_argument("--gt", default=None, help="variant gt.json (objects + room polygons) instead of parsing the SDF")
+    ap.add_argument("--json", default=None, help="write the metrics here")
     args = ap.parse_args()
+    metrics = {}
 
     out = pathlib.Path(args.output_dir)
     dsg = json.load(open(out / "backend" / "dsg.json"))
@@ -57,41 +90,71 @@ def main():
         by_layer[LAYERS.get((n["layer"], n.get("partition", 0)), str(n["layer"]))].append(n)
 
     print("== node counts")
-    for k in ["buildings", "rooms", "places", "mesh_places", "objects", "agents"]:
-        print(f"  {k:12s} {len(by_layer[k])}")
-    print(f"  edges        {len(dsg['edges'])}")
+    metrics["counts"] = {k: len(by_layer[k]) for k in ["buildings", "rooms", "places", "mesh_places", "objects", "agents"]}
+    metrics["counts"]["edges"] = len(dsg["edges"])
+    for k, v in metrics["counts"].items():
+        print(f"  {k:12s} {v}")
 
     objs = by_layer["objects"]
     det = [(o["attributes"]["semantic_label"], np.array(o["attributes"]["position"][:2])) for o in objs]
-    gts = gt_objects(args.world)
+    if args.gt:
+        gts, gt_rooms = gt_from_json(args.gt)
+    else:
+        gts, gt_rooms = gt_objects(args.world), []
 
     # greedy per-label matching (GT model origin vs detected centroid; origins are approximate)
     print(f"\n== objects by label (detected vs GT models, match radius {args.match_radius} m)")
     print(f"  {'label':18s} {'det':>4s} {'gt':>4s} {'matched_gt':>10s}")
     tot_det = tot_gt = tot_match = 0
     matched_det = set()
+    gt_match = {}   # GT name -> matched DSG node id (or None)
+    metrics["per_label"] = {}
     for lbl in sorted(OBJECT_LABELS):
         d = [(i, p) for i, (l, p) in enumerate(det) if l == lbl]
-        g = [p for _, l, p in gts if l == lbl]
+        g = [(name, p) for name, l, p in gts if l == lbl]
         m = 0
         used = set()
-        for gp in g:
+        for name, gp in g:
             cands = [(np.linalg.norm(p - gp), i) for i, p in d if i not in used]
+            gt_match[name] = None
             if cands and min(cands)[0] < args.match_radius:
                 used.add(min(cands)[1])
+                gt_match[name] = objs[min(cands)[1]]["id"]
                 m += 1
         matched_det |= used
         tot_det, tot_gt, tot_match = tot_det + len(d), tot_gt + len(g), tot_match + m
         if d or g:
             print(f"  {NAMES[lbl]:18s} {len(d):4d} {len(g):4d} {m:10d}")
+            metrics["per_label"][NAMES[lbl]] = dict(det=len(d), gt=len(g), matched=m)
+    recall, precision = tot_match / max(tot_gt, 1), len(matched_det) / max(tot_det, 1)
     print(f"  {'TOTAL':18s} {tot_det:4d} {tot_gt:4d} {tot_match:10d}"
-          f"   (GT recall {tot_match / max(tot_gt, 1):.0%}, det precision {len(matched_det) / max(tot_det, 1):.0%})")
+          f"   (GT recall {recall:.0%}, det precision {precision:.0%})")
+    metrics["objects"] = dict(det=tot_det, gt=tot_gt, matched=tot_match, recall=recall, precision=precision,
+                              match_radius=args.match_radius, gt_match=gt_match)
 
     print("\n== rooms")
+    room_places = collections.defaultdict(list)
+    room_ids = {r["id"] for r in by_layer["rooms"]}
+    place_pos = {p["id"]: p["attributes"]["position"][:2] for p in by_layer["places"]}
+    for e in dsg["edges"]:
+        for a, b in ((e["source"], e["target"]), (e["target"], e["source"])):
+            if a in room_ids and b in place_pos:
+                room_places[a].append(b)
+    metrics["rooms"] = []
     for r in by_layer["rooms"]:
         a = r["attributes"]
-        print(f"  {a.get('name', r['id'])}: position {np.round(a['position'], 2).tolist()}")
+        line = f"  {a.get('name') or r['id']}: position {np.round(a['position'], 2).tolist()}, {len(room_places[r['id']])} places"
+        comp = {}
+        if gt_rooms:
+            comp = collections.Counter(str(true_room(place_pos[p], gt_rooms)) for p in room_places[r["id"]])
+            line += "  <- GT rooms: " + ", ".join(f"{k} {v}" for k, v in comp.most_common())
+        print(line)
+        metrics["rooms"].append(dict(id=r["id"], position=a["position"], n_places=len(room_places[r["id"]]),
+                                     gt_room_places=dict(comp)))
 
+    if args.json:
+        json.dump(metrics, open(args.json, "w"), indent=1)
+        print(f"\nwrote {args.json}")
     if not args.plot:
         return
     import matplotlib
