@@ -1,0 +1,18 @@
+id: v004
+description: "random: 4 move, 4 remove, 3 add, 1 duplicate, 1 swap"
+seed: 3
+ops:
+  - {op: move, model: ChairA_01_001, x: -3.217, y: 1.358, yaw: -1.143}
+  - {op: move, model: ChairD_01_003, x: 5.359, y: -4.928, yaw: -1.873}
+  - {op: remove, model: ChairD_01_002}
+  - {op: add, uri: BalconyTable_01, x: 3.647, y: -2.735, yaw: 2.976}
+  - {op: duplicate, model: Trash_01_001, x: 4.19, y: 1.706, yaw: -2.768}
+  - {op: swap, a: ChairA_01_005, b: Ball_01_003}
+  - {op: add, uri: RoomWall_02, x: 4.75, y: -5, yaw: 1.5708}
+  - {op: add, uri: RoomWall_02, x: 4.75, y: 2.5, yaw: 1.5708}
+  - {op: remove, model: FitnessEquipment_01_001}  
+  - {op: move, model: FoldingDoor_02_001, x: 4.75, y: 0, yaw: 0}  
+  - {op: move, model: FoldingDoor_02_002, x: 4.75, y: -2.5, yaw: 0}  
+  - {op: remove, model: ShoeRack_01_001}   
+  - {op: remove, model: DeskPortraitD_04} 
+  
