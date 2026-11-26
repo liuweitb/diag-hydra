@@ -1,9 +1,9 @@
 """RAG navigator over a scene graph (kept deliberately simple).
 
 1. serialise the DSG: one chunk per object (class, position, room, nearby objects) and one per room
-2. embed chunks + instruction (nomic-embed-text), retrieve the top-k *object* chunks by cosine score;
+2. embed chunks + instruction (cloud embeddings, or nomic-embed-text on Ollama), retrieve the top-k *object* chunks by cosine score;
    all room chunks (<= 4) are always given as context
-3. a ~3B local LLM picks one of the retrieved object ids (JSON schema with an enum of those ids), with
+3. a lightweight LLM (cloud by default, or llama3.2:3b on local Ollama; see README) picks one of the retrieved object ids (JSON schema with an enum of those ids), with
    a short reason and a verbalised confidence; token log-probs give a second confidence
 4. execution is geometric: success iff the chosen node is within the success radius of the true goal
    in the *current* scene
@@ -28,10 +28,11 @@ SYSTEM = ("You are the language-grounding module of a home robot. You receive a 
 
 @dataclasses.dataclass
 class NavConfig:
-    llm_model: str = "qwen2.5:3b"
-    embed_model: str = "nomic-embed-text"
+    llm_model: str = llm.DEFAULT_CHAT_MODEL      # set by DIAG_LLM_BACKEND / DIAG_LLM_MODEL, see diag/llm.py
+    embed_model: str = llm.DEFAULT_EMBED_MODEL
     k: int = 8
     seed: int = 0
+    temperature: float = 0.0   # 0 = greedy (default); raised only by the llm_reasoning injection
     nearby_k: int = 3
     nearby_radius: float = 2.0
 
@@ -77,9 +78,12 @@ def retrieve(query: str, chunks: list[Chunk], k: int, emb: llm.Embedder, noise: 
     return [(chunks[i], float(s[i])) for i in order]
 
 
-def build_prompt(instruction: str, rooms: list[Chunk], retrieved: list[tuple[Chunk, float]]) -> list[dict]:
+def build_prompt(instruction: str, rooms: list[Chunk], retrieved: list[tuple[Chunk, float]],
+                 hint: str | None = None) -> list[dict]:
     lines = [f"Instruction: {instruction}", "", "Rooms:"] + [f"- {c.text}" for c in rooms]
     lines += ["", "Candidate objects:"] + [f"- {c.text}" for c, _ in retrieved]
+    if hint:
+        lines += ["", hint]
     lines += ["", "Return JSON: {\"reason\": one short sentence, \"target\": the id of the chosen candidate object, "
               "\"confidence\": your confidence from 0 to 1 that it is the right object}."]
     return [dict(role="system", content=SYSTEM), dict(role="user", content="\n".join(lines))]
@@ -95,16 +99,23 @@ def schema(ids: list[str]) -> dict:
 
 def run_episode(task: Task, sg: SceneGraph, cfg: NavConfig, emb: llm.Embedder, *,
                 extra_chunks: list[Chunk] | None = None, embed_noise: float = 0.0,
-                instruction: str | None = None) -> dict:
+                instruction: str | None = None, prompt_hint: str | None = None) -> dict:
     """Run the navigator on `sg` (possibly perturbed) for `task`. Success is judged against task.goal,
-    which is the target's true position in the scene the robot is in (task.scene)."""
+    which is the target's true position in the scene the robot is in (task.scene).
+
+    extra_chunks: distractor entries added to the retrieval index. They are shown to the LLM if
+    retrieved (taking top-k slots) but are not selectable: they have no node in the graph.
+    prompt_hint: extra text appended to the prompt (confusing-prompt injection)."""
     instruction = instruction or task.instruction
     obj_chunks, room_chunks = serialize(sg, cfg)
     pool = obj_chunks + list(extra_chunks or [])
     retrieved = retrieve(instruction, pool, cfg.k, emb, embed_noise, np.random.default_rng(cfg.seed))
-    choosable = [c.id for c, _ in retrieved]
-    messages = build_prompt(instruction, room_chunks, retrieved)
-    out = llm.chat_json(cfg.llm_model, messages, schema(choosable), seed=cfg.seed)
+    choosable = [c.id for c, _ in retrieved if c.kind == "object"]
+    messages = build_prompt(instruction, room_chunks, retrieved, prompt_hint)
+    if choosable:
+        out = llm.chat_json(cfg.llm_model, messages, schema(choosable), seed=cfg.seed, temperature=cfg.temperature)
+    else:   # nothing selectable was retrieved: the navigator gives up
+        out = dict(content="", parsed=None, tokens=[], latency_s=0.0, prompt_tokens=0, output_tokens=0)
     parsed = out["parsed"] or {}
     chosen = parsed.get("target")
     lp = llm.value_logprob(out["tokens"], "target")
@@ -116,6 +127,8 @@ def run_episode(task: Task, sg: SceneGraph, cfg: NavConfig, emb: llm.Embedder, *
         target_id=task.target_id, target_ids=task.target_ids, goal=task.goal,
         success_radius=task.success_radius, injected_errors=list(task.injected_errors),
         config=dataclasses.asdict(cfg), embed_noise=embed_noise, n_extra_chunks=len(extra_chunks or []),
+        extra_chunks=[dict(id=c.id, kind=c.kind, text=c.text) for c in (extra_chunks or [])],
+        prompt_hint=prompt_hint,
         retrieved=[dict(id=c.id, kind=c.kind, score=round(s, 4), text=c.text) for c, s in retrieved],
         rooms=[c.text for c in room_chunks],
         prompt=messages[-1]["content"],

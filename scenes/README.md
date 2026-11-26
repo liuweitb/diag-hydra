@@ -163,6 +163,16 @@ Variants that already have a scene graph are skipped; pass `--force` to rebuild 
 lists the detected objects per class vs. this variant's ground truth, and which ground-truth rooms
 each Hydra room covers.
 
+Then check that Hydra actually captured your edits:
+
+```bash
+uv run diag-scene verify-dsg v003          # or --all
+```
+
+It reports how many moved/added/duplicated/swapped objects have a same-class node at their new spot,
+and whether any removed object left a node behind. A changed object that wasn't detected is not an
+error, but it can't produce a stale-graph task.
+
 `v000` is the unmodified house. Its world is byte-identical to the base world, so it reuses the
 Step 0 reference run instead of being simulated again.
 

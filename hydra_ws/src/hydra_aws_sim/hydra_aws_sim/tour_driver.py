@@ -79,6 +79,9 @@ class TourDriver(Node):
         self.height = p("height")
         self.spin = p("spin_at_waypoints")
         self.dist, self.res, self.origin, self.shape = load_map(p("map_yaml"), self.clearance)
+        # largest connected free region: snapping must not land in a small isolated pocket
+        lab, _ = ndimage.label(self.dist >= self.clearance)
+        self.main = lab == np.argmax(np.bincount(lab.ravel())[1:]) + 1
         with open(p("waypoints_yaml")) as f:
             self.waypoints = [tuple(w) for w in yaml.safe_load(f)["waypoints"]]
 
@@ -104,9 +107,9 @@ class TourDriver(Node):
 
     def snap(self, cell):
         """Nearest passable cell (waypoints may be slightly inside inflation)."""
-        if self.dist[cell] >= self.clearance:
+        if self.main[cell]:
             return cell
-        rr, cc = np.where(self.dist >= self.clearance)
+        rr, cc = np.where(self.main)
         i = np.argmin((rr - cell[0]) ** 2 + (cc - cell[1]) ** 2)
         return (int(rr[i]), int(cc[i]))
 

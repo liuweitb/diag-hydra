@@ -6,6 +6,7 @@
   diag-scene random v003 --seed 3 [--moves 2 ...]   write a seeded random spec to scenes/specs/v003.yaml
   diag-scene build v001 [v002 ...] | --all          spec -> dataset/scenes/<id>/{world.sdf,gt.json,preview.png}
   diag-scene diff v000 v001                         object-level differences between two built variants
+  diag-scene verify-dsg v001 | --all               were the changes captured in the variant's Hydra DSG?
 """
 from __future__ import annotations
 
@@ -103,6 +104,45 @@ def cmd_build(a):
     sys.exit(1 if bad else 0)
 
 
+def cmd_verify_dsg(a):
+    """Did Hydra pick up the variant's changes? Changed objects should have a same-class DSG node at the
+    new spot; removed objects should not have one at their old spot."""
+    import math
+
+    from diag.dsg import load_dsg, scene_dsg_path
+
+    ids = sorted(p.parent.parent.parent.name for p in VARIANTS_OUT.glob("*/hydra/backend/dsg.json")) if a.all else a.ids
+    for vid in ids:
+        gt = json.load(open(VARIANTS_OUT / vid / "gt.json"))
+        sg = load_dsg(scene_dsg_path(vid), vid, "oracle")
+
+        def nearest(xy, label):
+            d = [math.dist(xy, o.xy) for o in sg.objects if o.label == label]
+            return min(d) if d else math.inf
+
+        seen = missing = 0
+        notes = []
+        for o in gt["objects"]:
+            if o["status"] == "unchanged":
+                continue
+            d = nearest(o["pose"][:2], o["label"])
+            if d < a.radius:
+                seen += 1
+            else:
+                missing += 1
+                notes.append(f"{o['status']} {o['id']} ({o['cls']}) not detected at new spot (nearest {d:.2f} m)")
+        ghosts = 0
+        for o in gt["removed"]:
+            d = nearest(o["pose"][:2], o["label"])
+            if d < 0.5:
+                ghosts += 1
+                notes.append(f"removed {o['id']} ({o['cls']}): a same-class node is still {d:.2f} m from its old spot")
+        print(f"[{vid}] changed objects detected at new spot: {seen}/{seen + missing}; "
+              f"removed objects with a node left behind: {ghosts}/{len(gt['removed'])}")
+        for n in notes:
+            print(f"[{vid}]   {n}")
+
+
 def cmd_diff(a):
     ga, gb = (json.load(open(VARIANTS_OUT / v / "gt.json")) for v in (a.a, a.b))
     for d in V.diff_gt(ga, gb):
@@ -132,6 +172,11 @@ def main(argv=None):
     p.add_argument("--all", action="store_true")
     p.add_argument("--no-plot", action="store_true")
     p.set_defaults(fn=cmd_build)
+    p = sub.add_parser("verify-dsg")
+    p.add_argument("ids", nargs="*")
+    p.add_argument("--all", action="store_true", help="every variant that has a DSG")
+    p.add_argument("--radius", type=float, default=1.0)
+    p.set_defaults(fn=cmd_verify_dsg)
     p = sub.add_parser("diff")
     p.add_argument("a")
     p.add_argument("b")

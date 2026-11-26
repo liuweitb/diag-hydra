@@ -156,3 +156,34 @@ def test_borderline_relations_are_not_generated(gt):
     ts = generate_tasks(gt, 0)
     assert not [t for t in ts if t.target_id == "ChairL" and t.form == "cls_ref"]
     assert matches(dict(cls="chair", room=None, ref="table"), gt["objects"]) == ["ChairL"]   # strictly unique
+
+
+def test_downstream_stages_not_blamed_when_graph_does_not_support_target(tmp_path, gt):
+    """A target relabelled in the graph is (correctly) not retrieved: misclassification only."""
+    rooms = {o["id"]: o["room"] for o in gt["objects"]}
+    clean = load_dsg(write_dsg(tmp_path, gt, rooms), "s0", "oracle")
+    m = match_to_gt(clean, gt["objects"])
+    used = clean.copy()
+    used.obj(m["Sofa"]).label = L["table"]
+    t = task_for(gt, "Sofa", "cls")
+    ep = dict(retrieved=[dict(id=m["Tbl"])], chosen_id=m["Tbl"], success=False)
+    lab, ev = label_episode(ep, t, gt, gt, clean, used)
+    assert lab["misclassification"] and not lab["retrieval_failure"] and not lab["llm_reasoning"]
+    assert ev["graph_supports_target"] is False
+
+
+def test_openai_key_only_sent_to_openai(monkeypatch):
+    from diag import llm
+    for k in ("DIAG_LLM_BACKEND", "DIAG_LLM_BASE_URL", "DIAG_LLM_API_KEY", "DIAG_EMBED_BACKEND",
+              "DIAG_EMBED_BASE_URL", "DIAG_EMBED_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    monkeypatch.setenv("DIAG_LLM_BACKEND", "openai")
+    assert llm._endpoint("LLM") == ("openai", "https://api.openai.com/v1", "sk-secret")
+    monkeypatch.setenv("DIAG_LLM_BASE_URL", "http://gpu-box:8000/v1/")
+    assert llm._endpoint("LLM") == ("openai", "http://gpu-box:8000/v1", "")
+    monkeypatch.setenv("DIAG_LLM_API_KEY", "server-token")
+    assert llm._endpoint("LLM")[2] == "server-token"
+    monkeypatch.setenv("DIAG_EMBED_BACKEND", "ollama")
+    monkeypatch.setenv("DIAG_EMBED_BASE_URL", "localhost:11434")
+    assert llm._endpoint("EMBED") == ("ollama", "http://localhost:11434", "")

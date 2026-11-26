@@ -11,6 +11,7 @@ launch:
   - arg: {name: world, default: $(find-pkg-share hydra_aws_sim)/worlds/small_house_hydra.sdf}
   - arg: {name: waypoints, default: $(find-pkg-share hydra_aws_sim)/config/tour_waypoints.yaml}
   - arg: {name: log_path, default: $(env HOME)/.hydra/aws_small_house}
+  - arg: {name: map_yaml, default: $(find-pkg-share aws_robomaker_small_house_world)/maps/turtlebot3_waffle_pi/map.yaml, description: 2D map the tour driver plans on}
   - let: {name: gz_args_gui, value: -r $(var world)}
   - let: {name: gz_args_headless, value: -s -r --headless-rendering $(var world)}
 
@@ -65,7 +66,7 @@ launch:
         - {from: odom, to: /rig/odom}
       param:
         - {name: use_sim_time, value: true}
-        - {name: map_yaml, value: $(find-pkg-share aws_robomaker_small_house_world)/maps/turtlebot3_waffle_pi/map.yaml}
+        - {name: map_yaml, value: $(var map_yaml)}
         - {name: waypoints_yaml, value: $(var waypoints)}
         - {name: spin_at_waypoints, value: $(var spin_at_waypoints)}
         - {name: speed, value: $(var speed)}

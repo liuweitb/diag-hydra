@@ -16,9 +16,16 @@ room_segmentation    the instruction names a room, and the target's node is unde
                      name than its true room, or another node of the target class is under a room with the
                      instruction's room name although it is truly elsewhere
 ambiguous_instruction more than one GT object in the current scene satisfies the instruction
-retrieval_failure    the target's node is in the graph given to the navigator but not in the top-k
+retrieval_failure    the target's node is in the graph given to the navigator, the graph describes it in a
+                     way that satisfies the instruction (node in DSG-match(q)), and it is not in the top-k
 llm_reasoning        the episode failed, the target's node was retrieved and is in DSG-match(q), and the
                      LLM chose a node that is not in DSG-match(q) (the graph itself ruled the choice out)
+
+The two downstream stages (retrieval, LLM) are only blamed when their input was sufficient, i.e. the
+graph actually supports the target. Example: a chair relabelled "table" is (correctly) not retrieved
+for "go to the chair"; that is a misclassification, not a retrieval failure. This matches the
+counterfactual view: replacing retrieval by an oracle would not have saved that episode.
+The graph-level checks are plain facts about the graph/instruction and may co-occur freely.
 """
 from __future__ import annotations
 
@@ -49,10 +56,38 @@ def _by_id(gt):
     return {o["id"]: o for o in gt["objects"]}
 
 
+def target_node(task: Task, gt_build: dict, sg_clean: SceneGraph, sg_used: SceneGraph) -> str | None:
+    """The target's DSG node in the graph the navigator sees (None if undetected/removed/absent)."""
+    node = match_to_gt(sg_clean, gt_build["objects"]).get(task.target_id)
+    return node if node in {o.id for o in sg_used.objects} else None
+
+
 def label_episode(ep: dict, task: Task, gt_eval: dict, gt_build: dict, sg_clean: SceneGraph,
                   sg_used: SceneGraph) -> tuple[dict, dict]:
     """Returns (labels {type: bool}, evidence {...}). `sg_clean` is the unperturbed graph of the build
     scene (node ids are stable under perturbation); `sg_used` is what the navigator actually saw."""
+    L, E = graph_labels(task, gt_eval, gt_build, sg_clean, sg_used)
+    node_used, q = E["target_node_used"], task.qualifiers
+    retrieved = [r["id"] for r in ep["retrieved"]]
+
+    dm = dsg_matches(q, sg_used)
+    E["dsg_matches"] = dm
+    supported = node_used is not None and node_used in dm   # the graph's description fits the instruction
+    E["graph_supports_target"] = supported
+
+    # retrieval
+    L["retrieval_failure"] = supported and node_used not in retrieved
+    E["target_rank"] = retrieved.index(node_used) if node_used in retrieved else None
+
+    # LLM reasoning
+    L["llm_reasoning"] = not ep["success"] and supported and node_used in retrieved and ep["chosen_id"] not in dm
+    return L, E
+
+
+def graph_labels(task: Task, gt_eval: dict, gt_build: dict, sg_clean: SceneGraph,
+                 sg_used: SceneGraph) -> tuple[dict, dict]:
+    """The checks that depend only on the task and the graph (not on retrieval or the LLM), so an
+    injection can be verified before the episode is run. retrieval_failure / llm_reasoning stay False."""
     q, radius = task.qualifiers, task.success_radius
     ev_objs, bd_objs = _by_id(gt_eval), _by_id(gt_build)
     match = match_to_gt(sg_clean, gt_build["objects"])
@@ -61,9 +96,9 @@ def label_episode(ep: dict, task: Task, gt_eval: dict, gt_build: dict, sg_clean:
     node_used = node if node in used_ids else None
     refs = list(task.ref_ids)
     ref_nodes = [match.get(r) for r in refs if match.get(r) in used_ids]
-    retrieved = [r["id"] for r in ep["retrieved"]]
     L = dict.fromkeys(ERROR_TYPES, False)
-    E = dict(target_node=node, target_node_in_graph=node_used is not None, ref_nodes=ref_nodes)
+    E = dict(target_node=node, target_node_used=node_used, target_node_in_graph=node_used is not None,
+             ref_nodes=ref_nodes)
 
     # stale graph
     if sg_clean.scene != task.scene:
@@ -109,14 +144,4 @@ def label_episode(ep: dict, task: Task, gt_eval: dict, gt_build: dict, sg_clean:
     # ambiguity
     L["ambiguous_instruction"] = len(task.target_ids) > 1
     E["n_true_matches"] = len(task.target_ids)
-
-    # retrieval
-    L["retrieval_failure"] = node_used is not None and node_used not in retrieved
-    E["target_rank"] = retrieved.index(node_used) if node_used in retrieved else None
-
-    # LLM reasoning
-    dm = dsg_matches(q, sg_used)
-    E["dsg_matches"] = dm
-    L["llm_reasoning"] = (not ep["success"] and node_used in retrieved and node_used in dm
-                          and ep["chosen_id"] not in dm)
     return L, E

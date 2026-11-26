@@ -11,6 +11,27 @@ rooms, building, and the agent trajectory.
 Semantics come from ground truth: every model in the world is tagged with a class, and a
 Gazebo segmentation camera renders those tags. No segmentation network is involved.
 
+## Table of contents
+
+1. [Prerequisites](#1-prerequisites)
+2. [Get the code](#2-get-the-code)
+   - [Patch the AWS world package (required on Jazzy)](#patch-the-aws-world-package-required-on-jazzy)
+3. [Build](#3-build)
+4. [Run](#4-run)
+   - [Launch arguments](#launch-arguments)
+   - [Manual driving](#manual-driving)
+   - [View a scene in Gazebo only](#view-a-scene-in-gazebo-only)
+5. [Outputs and analysis](#5-outputs-and-analysis)
+   - [Reference result (default settings, one full tour)](#reference-result-default-settings-one-full-tour)
+6. [How it works](#6-how-it-works)
+7. [Customizing](#7-customizing)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Scene variants and the `diag` package](#9-scene-variants-and-the-diag-package)
+   - [Scene suite (13 scenes)](#scene-suite-13-scenes)
+   - [Navigation tasks and the RAG navigator (offline, on saved DSGs)](#navigation-tasks-and-the-rag-navigator-offline-on-saved-dsgs)
+     - [LLM backend: cloud model (default) or local Ollama](#llm-backend-cloud-model-default-or-local-ollama)
+   - [Error injection and the episode dataset (Stage 4)](#error-injection-and-the-episode-dataset-stage-4)
+   - [Error attribution (Stage 5)](#error-attribution-stage-5)
 
 ---
 
@@ -25,6 +46,9 @@ Gazebo segmentation camera renders those tags. No segmentation network is involv
   ```bash
   sudo apt install python3-numpy python3-scipy python3-pil python3-yaml python3-matplotlib
   ```
+- For the navigation / attribution stages: an API key for an OpenAI-compatible cloud LLM (see
+  [LLM backend](#llm-backend-cloud-model-default-or-local-ollama)). Ollama is optional; you only need it to
+  run the original local models.
 - A GPU is recommended, since the cameras are rendered with Ogre2. Tested on an RTX 4060 Laptop.
   The sim runs in real time at 10 Hz.
 
@@ -121,6 +145,23 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/rig
 
 The rig ignores gravity and has no collision shape, so it can pass through walls.
 Avoid doing that, or Hydra will map the inside of the walls.
+
+### View a scene in Gazebo only
+
+To just look at a world, open the Gazebo GUI with Hydra, the tour and RViz turned off. The camera
+rig is still spawned but stays still. Run from the repo root:
+
+```bash
+source /opt/ros/jazzy/setup.bash && source hydra_ws/install/setup.bash
+ros2 launch hydra_aws_sim aws_small_house.launch.yaml gui:=true run_hydra:=false drive:=false rviz:=false
+
+# a scene variant instead (build it first: uv run diag-scene build v003); world:= needs an absolute path
+ros2 launch hydra_aws_sim aws_small_house.launch.yaml world:=$PWD/dataset/scenes/v003/world.sdf \
+    gui:=true run_hydra:=false drive:=false rviz:=false
+```
+
+Use the launch file rather than plain `gz sim`, because it sets `GZ_SIM_RESOURCE_PATH` so Gazebo can
+find the AWS models.
 
 ## 5. Outputs and analysis
 
@@ -286,6 +327,8 @@ short package-level reference.
 
 ## 9. Scene variants and the `diag` package
 
+**How the whole pipeline and the error attribution work: [`docs/pipeline.md`](docs/pipeline.md).**
+
 The error-attribution work (see [`docs/task_prompt.md`](docs/task_prompt.md)) lives in the `diag/`
 Python package, managed with `uv`:
 
@@ -309,14 +352,112 @@ variant's DSG with one headless tour. **How to write and edit variants:
 | `hydra_aws_sim/scripts/run_tour.sh` | One headless tour of any world, with a clean SIGINT shutdown so Hydra saves its output |
 | `hydra_aws_sim/scripts/run_variants.sh` | `run_tour.sh` + `summarize_dsg.py` for a list of variants |
 
+### Scene suite (13 scenes)
+
+`v000` is the unmodified house. `v001`–`v012` are seeded random variants (`scenes/specs/`) with
+2–4 moves, 1–2 removals, 1–2 additions, 0–2 duplicates and 0–1 swaps each, 2–6 of them moving
+objects between rooms. Each DSG comes from one headless tour (370–376 s). Built 2026-11-24.
+
+| Scene | Edits | Hydra rooms | DSG objects | Object recall | Precision | Changes captured |
+|---|---|---|---|---|---|---|
+| v000 | — | 2 | 44 | 67% | 100% | — |
+| v001 | 6 | 2 | 46 | 69% | 100% | 6/6 |
+| v002 | 6 | 1 | 47 | 70% | 100% | 6/6 |
+| v003 | 7 | 2 | 46 | 69% | 100% | 6/7 |
+| v004 | 7 | 2 | 44 | 67% | 100% | 6/6 |
+| v005 | 7 | 2 | 45 | 68% | 100% | 7/7 |
+| v006 | 6 | 2 | 47 | 69% | 100% | 5/5 |
+| v007 | 8 | 1 | 46 | 70% | 100% | 7/7 |
+| v008 | 8 | 3 | 46 | 67% | 98% | 7/8 |
+| v009 | 7 | 2 | 45 | 68% | 100% | 6/6 |
+| v010 | 8 | 1 | 47 | 69% | 100% | 7/8 |
+| v011 | 8 | 1 | 45 | 68% | 100% | 6/6 |
+| v012 | 8 | 2 | 49 | 72% | 100% | 8/8 |
+
+- **Rooms:** Hydra produced 1, 2 or 3 rooms. Living room, gym and kitchen are merged in every
+  scene, and v008 split the bedroom in two.
+- **Changes captured** = moved/added/duplicated/swapped objects with a same-class DSG node at the
+  new spot (`diag-scene verify-dsg --all`). No removed object left a node behind. All three misses
+  are `Trash_01_002` moved to spots the camera barely sees; they count as natural missed
+  detections, not stale-graph material.
+
 ### Navigation tasks and the RAG navigator (offline, on saved DSGs)
 
+#### LLM backend: cloud model (default) or local Ollama
+
+The navigator, the LLM attributor and the oracle replay all call one small client, `diag/llm.py`.
+No local GPU or Ollama is needed. By default the client calls a lightweight model on an
+**OpenAI-compatible cloud API**, using structured JSON output and token log-probs for the chat model.
+The defaults are OpenAI `gpt-5.4-nano` for chat and `text-embedding-3-small` for embeddings.
+Configure it with environment variables or with a git-ignored `.env` file in the repo root:
+
 ```bash
-ollama pull qwen2.5:3b && ollama pull llama3.2:3b && ollama pull nomic-embed-text
+cp .env.example .env          # then put your key in DIAG_LLM_API_KEY (or export OPENAI_API_KEY)
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DIAG_LLM_BACKEND` | `openai` | `openai` = any OpenAI-compatible API; `ollama` = the old local setup |
+| `DIAG_LLM_BASE_URL` | `https://api.openai.com/v1` | Base URL, e.g. Together, Fireworks, OpenRouter (or a self-hosted vLLM / llama.cpp server, `http://<host>:<port>/v1`) |
+| `DIAG_LLM_API_KEY` | `$OPENAI_API_KEY`, for `api.openai.com` only | Bearer token. `OPENAI_API_KEY` is never sent to other hosts |
+| `DIAG_LLM_MODEL` | `gpt-5.4-nano` | Default `--model` for `diag-nav` / `diag-attrib llm` |
+| `DIAG_EMBED_MODEL` | `text-embedding-3-small` | Retrieval embeddings |
+| `DIAG_EMBED_BACKEND`, `DIAG_EMBED_BASE_URL`, `DIAG_EMBED_API_KEY` | same as chat | Embeddings from another provider, e.g. when the chat provider has no `/embeddings` |
+| `DIAG_MODEL_ALIASES` | (none) | `name=provider_name,...`, e.g. `llama3.2:3b=meta-llama/Llama-3.2-3B-Instruct-Turbo` |
+
+Notes:
+- **Provider requirements.** The chat model must support `response_format: json_schema` with strict
+  schemas. The navigator restricts `target` to an enum of the retrieved IDs, so the schema must be
+  enforced. The `logprob` readouts also need `logprobs` + `top_logprobs` (up to 10). OpenAI and
+  Fireworks support this, for example. If a provider returns no log-probs, the token-probability
+  fields are left empty and the logprob attributor outputs 0.5 for every type. Use
+  `--readout verbal` with such providers.
+- **Cost and rate limits.** One episode is one chat call. `diag-nav dataset` and the attributor grid
+  make a few thousand calls. HTTP 429/5xx responses are retried with backoff. Embeddings are cached
+  in `dataset/cache/embeddings.sqlite`, keyed by model name.
+- **Reproducing the existing results.** Every number below was produced with local
+  `llama3.2:3b` + `nomic-embed-text`. Each episode record stores the models it used, and oracle
+  replay and the demos re-run with those models. To replay `dataset_v2`, either use
+  `DIAG_LLM_BACKEND=ollama` or map the names with `DIAG_MODEL_ALIASES` to a cloud provider that
+  hosts the same models. A new cloud navigator changes retrieval and choices, so build a new dataset
+  with it (`diag-nav dataset ... --out dataset/episodes/dataset_cloud.jsonl`) rather than mixing it
+  with `dataset_v2`.
+- **Local fallback** (the original setup): `export DIAG_LLM_BACKEND=ollama` (honours `OLLAMA_HOST`),
+  then
+  ```bash
+  ollama pull llama3.2:3b && ollama pull nomic-embed-text          # navigator + embeddings
+  ollama pull qwen2.5:3b && ollama pull llama3.2:1b && ollama pull qwen2.5:7b   # comparisons / ablations
+  ```
+- **Which OpenAI models work** (checked 2026-11-26 with one structured-output call each: strict JSON
+  schema, `temperature=0`, log-probs):
+
+  | Model | Works | Note |
+  |---|---|---|
+  | `gpt-5.4-nano` (default), `gpt-5.4-mini` | yes | at most 5 `top_logprobs`; the client lowers the request automatically |
+  | `gpt-4.1-mini`, `gpt-4o-mini` | yes | |
+  | `gpt-5-nano` | no | no log-probs ("not allowed to request logprobs") |
+  | `gpt-4.1-nano` | no | retired (HTTP 404) |
+
+  `uv run python -c "from diag import llm; print(sorted(llm.served_models()))"` lists what your key can use.
+- **Replaying recorded episodes on the cloud.** Oracle replay and the demos re-run the navigator and
+  embedding model *recorded in each episode*. For `dataset_v2` these are `llama3.2:3b` and
+  `nomic-embed-text`, which OpenAI does not serve. The commands check this first (`llm.serves`):
+  - `diag-attrib oracle` stops with an explanation. Pass `--nav-model gpt-5.4-nano --embed-model
+    text-embedding-3-small` to replay with the cloud models. That is a different navigator, so its
+    results go to separate files (`oracle_single_<nav>_<embed>.jsonl`), and the "replay reproduces the
+    failure" rate shows how far it is from the log.
+  - `diag-attrib demo` / `sim-demo` fall back to the configured cloud models and print a NOTE; the
+    logged choice is still shown, but the live re-runs (and phase 2 of the Gazebo demo) use the cloud
+    navigator.
+  - For results that are fully consistent on the cloud, build a dataset with the cloud navigator
+    (`diag-nav dataset ... --out dataset/episodes/dataset_cloud.jsonl`). Its episodes record
+    `gpt-5.4-nano`, so replay and the demos re-run exactly that.
+
+```bash
 uv run diag-nav tasks --scenes v000 v001 v002                         # -> dataset/tasks/<scene>.jsonl
 uv run diag-nav run --scenes v000 v001 v002 --room-modes hydra oracle \
-    --model qwen2.5:3b --k 8 --out dataset/episodes/clean_k8_qwen3b.jsonl
-uv run diag-nav report dataset/episodes/clean_k8_qwen3b.jsonl
+    --k 8 --out dataset/episodes/clean_k8_cloud.jsonl                # default --model $DIAG_LLM_MODEL
+uv run diag-nav report dataset/episodes/clean_k8_cloud.jsonl
 ```
 
 - **Tasks** (`diag/tasks.py`) are built from a variant's ground truth with qualifiers *class*,
@@ -330,7 +471,7 @@ uv run diag-nav report dataset/episodes/clean_k8_qwen3b.jsonl
     kitchen, ...). Merged rooms get one name, so Hydra's natural room-segmentation errors reach the navigator.
   - `oracle`: objects are assigned to the hand-labelled room polygons.
 - **Navigator** (`diag/nav.py`): one text chunk per object (class, position, room, 3 nearest objects)
-  and per room. `nomic-embed-text` retrieves the top-k objects, and all room chunks are always given.
+  and per room. The embedding model (`DIAG_EMBED_MODEL`; `nomic-embed-text` for the results below) retrieves the top-k objects, and all room chunks are always given.
   The LLM picks one retrieved ID via a JSON schema whose `target` is an enum of those IDs, so it can't
   return an invalid ID. It also gives a reason and a verbalised confidence, and token log-probs give
   a second confidence. Success = the chosen node is within the success radius of the true goal.
@@ -343,14 +484,171 @@ uv run diag-nav report dataset/episodes/clean_k8_qwen3b.jsonl
   - LLM reasoning counts only when the graph itself rules out the LLM's choice. Otherwise every
     ambiguous instruction would also be labelled an LLM failure.
 
-Preliminary results, clean episodes (DSG built in the same scene, no injection), 194 tasks over
+Generated tasks must also stay unambiguous if "next to" is widened by 0.5 m. Without this margin,
+the small offset between DSG node positions and model origins turned borderline relations into
+DSG-level ambiguity that no check explained.
+
+Preliminary results, clean episodes (DSG built in the same scene, no injection), 172 tasks over
 v000–v002, k = 8:
 
 | Navigator | Rooms | Success | Failed | Failure labels (multi-label) |
 |---|---|---|---|---|
-| qwen2.5:3b | hydra | 60.8% | 76 | room seg. 47, missed det. 32, retrieval 14, LLM 9 |
-| qwen2.5:3b | oracle | 82.0% | 35 | missed det. 24, LLM 11, retrieval 7 |
-| llama3.2:3b | oracle | 89.7% | 20 | missed det. 18, retrieval 7, LLM 1 |
+| qwen2.5:3b | hydra | 68.6% | 54 | room seg. 36, missed det. 23, LLM 1 |
+| qwen2.5:3b | oracle | 84.9% | 26 | missed det. 18, LLM 8 |
+| llama3.2:3b | hydra | 70.9% | 50 | room seg. 32, missed det. 27, LLM 1 |
+| llama3.2:3b | oracle | 91.3% | 15 | missed det. 15 |
 
-Every failed episode received at least one label. Median LLM latency was 0.3–0.35 s per episode
-on an RTX 5080.
+Every failed episode received at least one label. Median LLM latency was 0.30–0.34 s per episode
+on an RTX 5080. Under the earlier, looser retrieval label, these runs showed 7–13 retrieval failures.
+All of them were knock-on effects of a missing reference object (see Stage 4 notes). Re-runs
+reproduce Llama exactly. Qwen moved by 1.7 points with Hydra rooms (66.9% → 68.6%) after a
+tie-breaking fix in the nearby-object list.
+
+**Navigator model: `llama3.2:3b`.** Both ~3B candidates were run on the same 172 tasks in both room
+modes. Llama-3.2-3B was better on every measure:
+- success 4–6 points higher (70.9% vs 66.9% with Hydra rooms, 91.3% vs 84.9% with oracle rooms)
+- fewer LLM reasoning failures (0–1 vs 2–7)
+- a verbalised confidence that actually varies (0.40–0.95 vs 0.80–1.00), which makes it a more
+  useful signal for attribution
+- slightly faster (0.30 vs 0.34 s median)
+
+Neither model produced invalid JSON. Qwen2.5-3B's typical mistake was picking the *reference*
+object ("the appliance near the desk" → the chair next to the desk). The model used for *attribution*
+is chosen separately, by experiment (Stage 5).
+
+### Error injection and the episode dataset (Stage 4)
+
+```bash
+uv run diag-nav dataset --scenes v000 v001 v002 --per-category 30 --out dataset/episodes/dataset_v1.jsonl
+uv run diag-nav dataset-report dataset/episodes/dataset_v1.jsonl
+```
+
+Each error type has its own injector (`diag/inject.py`). Injectors can be combined, and each
+injection is **verified by the same check that produces the ground-truth label**. A plan whose
+injection doesn't take is rejected and a new task is drawn.
+
+| Error type | Injection | Verified by |
+|---|---|---|
+| Stale scene graph | Graph built in variant A, robot in variant B, where the target or a reference object moved > 1 m, appeared, or disappeared | Pose diff of target/references between the two variants' ground truth |
+| Missed detection | Remove the target node, or all reference nodes | No node matches the true object |
+| Misclassification | Relabel the target or a reference node to another class present in the graph | Node class ≠ true class |
+| Room segmentation | Oracle rooms only: move the target to another room, merge its room with another (renamed from contents), or move a same-class node into the instruction's room | Target's room name ≠ true room, or a false member under the instruction's room |
+| Ambiguous instruction | Drop the room or "next to" qualifier so that > 1 object matches | Number of true matching instances > 1 |
+| Retrieval failure | Lower k below the target's rank, add 6–12 distractor index entries (shown but not selectable), or add Gaussian noise to the document embeddings | Target's rank recomputed ≥ k |
+| LLM reasoning | Misleading prompt hint + sampled decoding (T = 1.5) on the same navigator | Post hoc: only episodes where the LLM check fires are kept |
+
+Notes:
+- **LLM reasoning failures are hard to induce in Llama-3.2-3B.** I measured candidate methods on
+  30 clean tasks:
+  - greedy decoding: 0/30
+  - misleading hint alone: ≤ 2/30
+  - Llama-3.2-1B: 4/30
+  - T = 1.5 alone: 4/30
+  - hint + T = 1.5: 6/30
+
+  So LLM-planned episodes are rejection-sampled (about 1 in 15 runs is kept). Every other episode
+  uses greedy decoding.
+- **Downstream stages are only blamed when their input was sufficient** (`diag/labels.py`).
+  Retrieval failure and LLM reasoning require the graph to describe the target in a way that
+  satisfies the instruction. A misclassified target that isn't retrieved is labelled
+  misclassification, not also retrieval failure. As a result, some combinations are impossible
+  by definition, e.g. retrieval failure + misclassified target.
+- Graph perturbations keep node IDs stable, so ground truth matched on the clean graph stays valid.
+- **Dataset categories**: clean, each of the 7 single errors, 13 two-error and 5 three-error
+  combinations, 30 episodes each. Room mode is 50/50 Hydra/oracle, except oracle whenever a room
+  error is injected. Natural errors (Hydra room merges, undetected objects, natural retrieval
+  misses) are labelled too, so an episode's ground-truth label set can be larger than its planned set.
+- Each episode record holds everything (prompt, retrieval, LLM output, log-probs, injection
+  ops, labels, evidence). Attribution methods must only use the test-time fields (Stage 5).
+
+**Dataset v2, the main dataset** (`dataset/episodes/dataset_v2.jsonl`):
+- 13 scenes (v000–v012), 753 tasks, Llama-3.2-3B, k = 8, seed 0
+- 40 episodes per planned category
+- about 25 min to build
+
+| | Episodes |
+|---|---|
+| Total | 1037 (26 categories × 40; one 3-error category reached 37 before the plan limit) |
+| Planned clean / single / 2-error / 3-error | 40 / 280 / 520 / 197 |
+| Failed | 866 |
+| Failed, by ground-truth label-set size 1 / 2 / 3 / 4 | 166 / 425 / 274 / 1 |
+| Successful | 171 (20 with no error present, 151 with a benign error present) |
+| Failed episodes per label (natural, i.e. not planned, in brackets) | stale 289 (0), missed det. 299 (74), misclass. 181 (0), room seg. 393 (63), ambiguous 402 (0), retrieval 197 (0), LLM 81 (1) |
+
+Every planned injection was confirmed by its check (100% for all 7 types), and every failed episode
+has at least one label.
+
+`dataset_v1.jsonl` (scenes v000–v002 only, 30 per category, 778 episodes) is the preliminary
+version used while developing the methods.
+
+Known limitations:
+- **LLM-reasoning examples are scarce (81) and induced artificially** (hint + T = 1.5).
+- **Successful episodes are few** (171), so the dataset is about attribution *given* failure, not
+  failure detection.
+- **Rare unexplained failures.** Over the 1,506 clean 13-scene episodes, 2 failed with no label
+  (0.13%; 0 of 866 in dataset v2). The scene graph's object centroids sit up to ~0.5 m from the
+  model origins used as ground truth, so a "next to" relation that holds in ground truth (≤ 1.5 m)
+  can fail in the graph. The generator guards against the opposite case (a second object coming
+  within 1.5 + 0.5 m), but not this one.
+
+Clean navigation over all 13 scenes (`clean_k8_llama323b_13scenes.jsonl`, 753 tasks per room mode):
+70.3% success with Hydra rooms, 89.2% with oracle rooms.
+
+### Error attribution (Stage 5)
+
+Literature review and method choice: [`docs/literature_review.md`](docs/literature_review.md).
+
+```bash
+D=dataset/episodes/dataset_v2.jsonl
+uv run diag-attrib llm --dataset $D --prompt few_evidence --readout logprob   # (c), cached; --model defaults to $DIAG_LLM_MODEL
+# the cached (c) results were made with --model llama3.2:3b on the Ollama backend
+uv run diag-attrib oracle --dataset $D --shapley 40                                                # (d), cached
+uv run diag-attrib report --dataset $D --out docs/results       # all tables + figures -> docs/results/results.md
+uv run diag-attrib demo --dataset $D --episode ep00320          # one failed episode end to end, live (~20 s); --random N for others
+```
+
+**Gazebo demo.** `diag-attrib sim-demo` replays one failed episode with a PAL **TIAGo** mobile manipulator
+in the episode's scene (`run_demo.sh` sources `/opt/ros/jazzy` and `hydra_ws/install` itself if needed;
+Hydra is not run; ~3 min). One-time setup of the robot model (clones PAL's Apache-2.0 description
+packages, pinned commits, into the git-ignored `hydra_ws/third_party/`; nothing is built or installed):
+
+```bash
+hydra_ws/src/hydra_aws_sim/scripts/setup_tiago.sh                    # -> hydra_ws/third_party/tiago_model/
+cd hydra_ws && colcon build --packages-select hydra_aws_sim && cd ..  # launch file gained a map_yaml argument
+uv run diag-attrib sim-demo --dataset $D --episode ep00320           # Gazebo GUI; --no-gui for headless
+uv run diag-attrib sim-demo --dataset $D --episode ep00320 --compose-only   # re-render the GIF only
+uv run diag-attrib sim-demo --dataset $D --episode ep00320 --robot rig      # the old floating camera rig
+```
+
+Phase 2 re-runs the episode's navigator (`llama3.2:3b` + `nomic-embed-text` for `dataset_v2`). On the
+cloud backend, which does not serve them, the demo uses the configured cloud models and says so (see
+*Replaying recorded episodes on the cloud* above), so phase 2's choice can differ from what the local
+navigator would pick. Run it with `DIAG_LLM_BACKEND=ollama` to replay the local navigator exactly.
+
+- **Robot.** `setup_tiago.sh` runs xacro on `tiago.urdf.xacro` (PMB2 base, TIAGo arm, PAL gripper, Orbbec
+  Astra head camera, no laser) and `make_tiago_model.py` converts it to SDF. `gz_ros2_control` is not
+  installed here, so ros2_control is replaced by Gazebo systems: DiffDrive on the wheel joints
+  (`/rig/cmd_vel`), OdometryPublisher (`/rig/odom`) and JointPositionController holding torso, arm,
+  gripper and head in PAL's tucked "home" pose. The head RGB-D camera publishes on the rig's topics.
+- **Planning map.** The TurtleBot lidar map only has table legs, so a full-size robot would drive into
+  table tops. `make_scene_map.py` adds the footprint of every collision triangle between 0.05 and 1.4 m
+  at the object poses of *this* scene variant (COLLADA collision meshes of the AWS models) and the
+  tour driver's A* plans on that.
+- **Phases.** 1: TIAGo drives to the navigator's choice (orange marker; green = true target): the
+  failure. 2: the error the logistic attributor ranks first is fixed with its oracle, the navigator is
+  re-run live and TIAGo drives to the new choice. An overhead camera and the head camera are recorded
+  into `docs/results/sim_demo_<episode>.gif`, with the diagnosis. The demo world (scene without ceiling,
+  TIAGo, markers, overhead camera) and the scene map are written to `dataset/demo/<episode>/`.
+
+| Method | Code | Inputs |
+|---|---|---|
+| (a) Rules | `diag/attrib/baselines.py` | One rule per type on test-time evidence; the rule's training-split precision is its probability |
+| (b) Probabilistic | `diag/attrib/baselines.py` | Per-type logistic regression on 29 evidence features (`diag/attrib/features.py`), Platt-calibrated |
+| (c) LLM attributor | `diag/attrib/llm_attrib.py` | A lightweight LLM (cloud by default, or the local navigator model on Ollama) reads the failure trace. Prompts: zero / few-shot / evidence / few-shot + evidence. Readout: verbalised numbers or `true/false` token log-probs. Per-type Platt calibration |
+| (d) Oracle replay | `diag/attrib/oracle.py` | Re-runs the navigator with each stage replaced by its ground-truth oracle (single-stage, and exact Shapley over all 7) |
+
+Attribution inputs are test-time only. A test (`tests/test_attrib.py`) checks that features don't
+change when every ground-truth field is removed from the episode. Evaluation uses failed episodes
+with **scene-grouped 4-fold cross-validation**: an episode belongs to the fold of the scene the
+robot is in. All fitting happens on the other folds: rule precisions, logistic regression, Platt
+maps, and few-shot examples.

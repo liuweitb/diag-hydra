@@ -164,7 +164,7 @@ def match_to_gt(sg: SceneGraph, gt_objects: list[dict], radius: float = 1.0) -> 
 
 
 def nearest_objects(sg: SceneGraph, o: ObjectNode, k: int = 3, radius: float = 2.0):
-    d = sorted((math.dist(o.xy, p.xy), p) for p in sg.objects if p.id != o.id)
+    d = sorted(((math.dist(o.xy, p.xy), p) for p in sg.objects if p.id != o.id), key=lambda x: (x[0], x[1].id))
     return [(p, dist) for dist, p in d[:k] if dist <= radius]
 
 

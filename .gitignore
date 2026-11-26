@@ -11,3 +11,7 @@ wheels/
 hydra_ws/install/
 hydra_ws/log/
 dataset/
+hydra_ws/third_party/
+
+# API keys for the cloud LLM (see README)
+.env

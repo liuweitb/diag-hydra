@@ -11,11 +11,13 @@ dependencies = [
     "pyyaml>=6.0",
     "pillow>=10.0",
     "matplotlib>=3.8",
+    "scikit-learn>=1.4",
 ]
 
 [project.scripts]
 diag-scene = "diag.scenes.cli:main"
 diag-nav = "diag.nav_cli:main"
+diag-attrib = "diag.attrib.run:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
