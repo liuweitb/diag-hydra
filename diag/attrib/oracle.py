@@ -29,7 +29,7 @@ from diag.dsg import ORACLE_ROOM_NAMES, ObjectNode, RoomNode, match_to_gt
 from diag.inject import apply_ops
 from diag.labels import ERROR_TYPES, dsg_matches
 from diag.nav import Chunk, NavConfig, build_prompt, retrieve, schema, serialize
-from diag.scenes.rooms import room_of
+from diag.scenes.rooms import room_of, unique_rooms
 from diag.tasks import Task
 
 GRAPH_SKIP = {"missed_detection", "misclassification", "room_segmentation"}
@@ -68,10 +68,14 @@ def oracle_graph(ep, env, oracles, task):
     build, scene, mode = ep["build_scene"], ep["scene"], ep["room_mode"]
     clean = env["graphs"][(build, mode)]
     sg = apply_ops(clean, ep.get("injection_ops", []), skip=GRAPH_SKIP & set(oracles))
-    rooms_poly = env["rooms"]
-    if "room_segmentation" in oracles and mode == "hydra":
-        sg.rooms = [RoomNode(r.id, ORACLE_ROOM_NAMES.get(r.id, r.name), [*map(float, r.polygon.mean(0)), 1.5])
-                    for r in rooms_poly]
+    # rooms as they were when the graph was built; an up-to-date (stale-graph oracle) graph also knows
+    # where the rooms are now, which differs when the scenes put a room function in different regions
+    fresh = "stale_graph" in oracles and build != scene and \
+        [(r.region, r.id) for r in env["rooms"][build]] != [(r.region, r.id) for r in env["rooms"][scene]]
+    rooms_poly = env["rooms"][scene if "stale_graph" in oracles else build]
+    if ("room_segmentation" in oracles and mode == "hydra") or (fresh and sg.room_mode == "oracle"):
+        sg.rooms = [RoomNode(rid, ORACLE_ROOM_NAMES.get(rid, name), [*map(float, c), 1.5])
+                    for rid, name, c in unique_rooms(rooms_poly)]
         sg.room_mode = "oracle"
         for o in sg.objects:
             o.room = room_of(o.xy, rooms_poly)

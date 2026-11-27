@@ -2,6 +2,8 @@
 # Run one headless tour and shut Hydra down cleanly (SIGINT) once the driver logs "tour finished".
 #
 # Usage: run_tour.sh <world.sdf> <log_path> [max_minutes]
+# If a map.yaml sits next to the world (written by `diag-scene build` for scene variants, with the
+# furniture at its variant position), the tour driver plans on it instead of the AWS lidar map.
 # Requires a sourced hydra_ws install. Each run gets its own ROS_DOMAIN_ID / GZ_PARTITION so a
 # stray sim from an earlier run cannot pollute the topics.
 set -u
@@ -14,9 +16,12 @@ CONSOLE="$LOG_PATH/launch_console.log"
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-$(( (RANDOM % 100) + 100 ))}
 export GZ_PARTITION=${GZ_PARTITION:-hydra_batch_$$}
 
-echo "[run_tour] world=$WORLD log=$LOG_PATH domain=$ROS_DOMAIN_ID partition=$GZ_PARTITION"
+MAP_ARG=()
+[ -f "$(dirname "$WORLD")/map.yaml" ] && MAP_ARG=(map_yaml:="$(dirname "$WORLD")/map.yaml")
+
+echo "[run_tour] world=$WORLD log=$LOG_PATH domain=$ROS_DOMAIN_ID partition=$GZ_PARTITION ${MAP_ARG[*]:-}"
 setsid ros2 launch hydra_aws_sim aws_small_house.launch.yaml \
-    rviz:=false gui:=false world:="$WORLD" log_path:="$LOG_PATH" > "$CONSOLE" 2>&1 &
+    rviz:=false gui:=false world:="$WORLD" log_path:="$LOG_PATH" "${MAP_ARG[@]}" > "$CONSOLE" 2>&1 &
 PID=$!
 PGID=$(ps -o pgid= "$PID" | tr -d ' ')
 

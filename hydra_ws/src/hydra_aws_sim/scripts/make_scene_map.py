@@ -75,7 +75,8 @@ def dae_triangles(path):
             pos = floats[verts[vin.get("source")[1:]]].reshape(-1, 3)
             off = int(vin.get("offset", 0))
             plist = prim.findall("p")
-            idx = np.concatenate([np.array(p.text.split(), int) for p in plist if p.text]) if plist else np.zeros(0, int)
+            parts = [np.array(p.text.split(), int) for p in plist if p.text and p.text.strip()]
+            idx = np.concatenate(parts) if parts else np.zeros(0, int)
             vidx = idx[off::stride]
             if prim.tag == "triangles":
                 counts = [3] * (len(vidx) // 3)

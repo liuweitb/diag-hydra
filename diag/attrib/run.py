@@ -98,13 +98,13 @@ def env_for(eps, nav_model=None, embed_model=None):
     from diag.dsg import load_dsg, scene_dsg_path
     from diag.llm import Embedder
     from diag.nav_cli import TASKS_DIR, load_gt
-    from diag.scenes.rooms import load_rooms
+    from diag.scenes.rooms import scene_rooms
     from diag.tasks import load_tasks
 
     scenes = sorted({e["scene"] for e in eps} | {e["build_scene"] for e in eps})
     logged = eps[0].get("config", {}) if eps else {}
     return dict(graphs={(s, m): load_dsg(scene_dsg_path(s), s, m) for s in scenes for m in ("hydra", "oracle")},
-                gts={s: load_gt(s) for s in scenes}, rooms=load_rooms(),
+                gts={s: load_gt(s) for s in scenes}, rooms={s: scene_rooms(s) for s in scenes},
                 emb=Embedder(embed_model or logged.get("embed_model")),
                 nav_model=nav_model if nav_model and nav_model != logged.get("llm_model") else None,
                 task_by_id={t.id: t for s in scenes for t in load_tasks(TASKS_DIR / f"{s}.jsonl")})

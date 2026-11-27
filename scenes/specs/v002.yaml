@@ -1,10 +1,9 @@
 id: v002
-description: "random: 2 move, 1 remove, 1 add, 1 duplicate, 1 swap"
-seed: 2
-ops:
-  - {op: move, model: ChairA_01_001, x: -3.217, y: 1.358, yaw: -1.143}
-  - {op: move, model: ChairD_01_003, x: 5.359, y: -4.928, yaw: -1.873}
-  - {op: remove, model: ChairD_01_002}
-  - {op: add, uri: BalconyTable_01, x: 3.647, y: -2.735, yaw: 2.976}
-  - {op: duplicate, model: Trash_01_001, x: 4.19, y: 1.706, yaw: -2.768}
-  - {op: swap, a: ChairA_01_005, b: Ball_01_003}
+description: "living room moved to the west wing, bedroom south of the partition, dining room in the middle; gym mirrored; fridge in the corner"
+layouts:
+  bedroom: south_half
+  living_room: west_lounge
+  dining_room: centre
+  gym: mirrored
+  kitchen: fridge_corner
+ops: []

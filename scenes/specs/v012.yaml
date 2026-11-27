@@ -1,12 +1,10 @@
 id: v012
-description: "random: 3 move, 1 remove, 2 add, 1 duplicate, 1 swap"
-seed: 12
+description: "bedroom south of the partition, dining room north of it; gym mirrored; armchair; fridge in the corner; trash can next to the sofa"
+layouts:
+  bedroom: south_half
+  dining_room: west_north
+  gym: mirrored
+  living_room: armchair
+  kitchen: fridge_corner
 ops:
-  - {op: move, model: ChairA_01_001, x: -8.236, y: -2.516, yaw: -1.693}
-  - {op: move, model: ChairA_01_005, x: 3.814, y: 2.01, yaw: 0.261}
-  - {op: move, model: Trash_01_002, x: -0.561, y: 2.695, yaw: 1.071}
-  - {op: remove, model: Trash_01_001}
-  - {op: add, uri: Dumbbell_01, x: 4.388, y: -0.701, yaw: 2.335}
-  - {op: add, uri: ChairA_01, x: 5.337, y: -2.138, yaw: 1.655}
-  - {op: duplicate, model: ChairD_01_003, x: 5.85, y: -4.145, yaw: -2.655}
-  - {op: swap, a: Ball_01_001, b: ChairA_01_003}
+  - {op: move, model: Trash_01_001, x: -1.25, y: -0.4}

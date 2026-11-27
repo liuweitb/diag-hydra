@@ -22,11 +22,14 @@ This document explains the reasoning behind each stage. Numbers are from `datase
 ## 1. Scenes and scene graphs
 
 1. **Scene variants** (`scenes/specs/*.yaml`, `diag-scene build`). `v000` is the unmodified AWS small
-   house. `v001`–`v012` move, remove, add, duplicate and swap furniture. Each build writes a Gazebo world
-   and a ground-truth file `gt.json` listing every object's class, pose and hand-labelled room
-   (`scenes/rooms.yaml`).
-2. **Hydra tour** (`run_variants.sh`). A floating RGB-D camera follows a fixed path through the
-   world. Semantics come from Gazebo's segmentation camera, i.e. from ground-truth labels, so no
+   house. `v001`–`v012` rearrange it with curated layouts from `scenes/layouts.yaml`: furniture moves
+   within rooms (bed against another wall, twin beds, sofa turned), and rooms move between the five
+   fixed regions of the house (`scenes/rooms.yaml`), e.g. a dining room where the bedroom was.
+   Furniture groups move as a unit and carry what rests on them. Each build writes a Gazebo world, a
+   ground-truth file `gt.json` listing every object's class, pose and room (the function of its region
+   in *this* variant), and a tour map with the furniture at its new position.
+2. **Hydra tour** (`run_variants.sh`). A floating RGB-D camera visits a fixed list of waypoints,
+   planning its path on the variant's tour map. Semantics come from Gazebo's segmentation camera, i.e. from ground-truth labels, so no
    segmentation network is involved. Hydra builds a 3D Dynamic Scene Graph (DSG) with the layers
    mesh/objects → places → rooms → building. Each object node has a class, a position, a bounding
    box, mesh support and a last-seen time.

@@ -1,12 +1,9 @@
 id: v010
-description: "random: 3 move, 1 remove, 1 add, 2 duplicate, 1 swap"
-seed: 10
-ops:
-  - {op: move, model: ChairA_01_001, x: -0.627, y: 0.998, yaw: 0.631}
-  - {op: move, model: Trash_01_001, x: 4.756, y: 0.522, yaw: 2.155}
-  - {op: move, model: ChairD_01_002, x: 8.729, y: 2.301, yaw: -0.481}
-  - {op: remove, model: Ball_01_001}
-  - {op: add, uri: ChairD_01, x: -0.413, y: 2.688, yaw: -0.069}
-  - {op: duplicate, model: ChairA_01_003, x: -4.498, y: 1.504, yaw: -2.863}
-  - {op: duplicate, model: ChairA_01_005, x: -6.806, y: -2.452, yaw: -1.528}
-  - {op: swap, a: ChairD_01_003, b: Trash_01_002}
+description: "bedroom north of the partition with a study south of it; sofa faces the TV; gym mirrored; dining in the living room"
+layouts:
+  bedroom: north_half
+  office: west_south
+  living_room: sofa_faces_tv
+  gym: mirrored
+  kitchen: dining_in_living
+ops: []

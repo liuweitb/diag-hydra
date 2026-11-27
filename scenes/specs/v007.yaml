@@ -1,12 +1,9 @@
 id: v007
-description: "random: 3 move, 2 remove, 1 add, 1 duplicate, 1 swap"
-seed: 7
-ops:
-  - {op: move, model: Dumbbell_01_001, x: 6.173, y: -3.53, yaw: -0.345}
-  - {op: move, model: ChairD_01_001, x: -0.092, y: 2.556, yaw: 1.988}
-  - {op: move, model: ChairD_01_002, x: 4.695, y: -1.157, yaw: 0.66}
-  - {op: remove, model: ChairA_01_004}
-  - {op: remove, model: ChairA_01_005}
-  - {op: add, uri: Ball_01, x: -5.639, y: -2.768, yaw: 1.579}
-  - {op: duplicate, model: BalconyTable_01_001, x: 8.098, y: -2.595, yaw: 0.12}
-  - {op: swap, a: ChairA_01_002, b: Trash_01_001}
+description: "every room moved: living room in the west wing, gym south of it, bedroom in the alcove, dining room in the middle"
+layouts:
+  bedroom: alcove
+  living_room: west_lounge
+  gym: west_south
+  dining_room: centre
+  kitchen: fridge_corner
+ops: []

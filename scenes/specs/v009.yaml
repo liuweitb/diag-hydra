@@ -1,11 +1,8 @@
 id: v009
-description: "random: 2 move, 2 remove, 2 add, 0 duplicate, 1 swap"
-seed: 9
-ops:
-  - {op: move, model: ChairA_01_003, x: 1.953, y: 0.287, yaw: 1.358}
-  - {op: move, model: Trash_01_001, x: 4.976, y: -1.834, yaw: -0.095}
-  - {op: remove, model: TV_02_001}
-  - {op: remove, model: Ball_01_001}
-  - {op: add, uri: ChairA_01, x: 3.263, y: 1.906, yaw: 3.055}
-  - {op: add, uri: ChairA_01, x: 5.037, y: 1.374, yaw: 2.492}
-  - {op: swap, a: ChairD_01_003, b: Dumbbell_01_001}
+description: "bed on the west wall; sofa turned; gym mirrored; fridge in the corner"
+layouts:
+  bedroom: bed_west
+  living_room: sofa_turned
+  gym: mirrored
+  kitchen: fridge_corner
+ops: []

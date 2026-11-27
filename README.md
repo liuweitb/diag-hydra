@@ -336,27 +336,78 @@ Python package, managed with `uv`:
 uv sync && uv run pytest -q
 ```
 
-**Scene variants.** A variant is the small house with furniture moved, removed, added, duplicated, or
-swapped. It is described by a short YAML spec in `scenes/specs/`. `uv run diag-scene build --all`
-turns each spec into a world SDF, ground truth (objects with class, pose, and room), and a preview
-under `dataset/scenes/<id>/`. `hydra_ws/src/hydra_aws_sim/scripts/run_variants.sh` then builds each
-variant's DSG with one headless tour. **How to write and edit variants:
-[`scenes/README.md`](scenes/README.md).**
+**Scene variants.** A variant is the small house rearranged the way people actually rearrange a
+home. Furniture changes place within a room, and **rooms change place in the house**: the dining room
+can move to where the bedroom was, the bedroom to the north alcove, the living room into the west wing.
+The house is split into five fixed regions (`scenes/rooms.yaml`): `west_north` and `west_south` (the
+west wing on either side of its partition wall), `centre`, `alcove` and `east`. Each variant gives every
+region a room function (bedroom, living room, kitchen, gym, dining room, office). Each function has a
+small library of hand-curated **layouts** in `scenes/layouts.yaml`, and each layout says which
+region(s) it furnishes. A variant spec in `scenes/specs/` picks one layout per function and can add its
+own hand edits. `uv run diag-scene build --all` turns each spec into a world SDF, ground truth (objects
+with class, pose and room *in this variant*), a top-down preview with real furniture footprints, and a
+tour map. Every placement is checked:
+
+- no collisions with walls or other furniture
+- wall-backed furniture stands against a wall
+- every piece of furniture is in a room it belongs in (no bed left behind in what is now the dining room)
+- every region is reachable
+- the camera tour can still be planned
+
+`hydra_ws/src/hydra_aws_sim/scripts/run_variants.sh` then builds each variant's DSG with one headless
+tour. **How to review, edit and add layouts and variants: [`scenes/README.md`](scenes/README.md).**
+
+Room ground truth is per variant. An object's `room` in `gt.json` is the *function* of the room it is
+in, and task text, the oracle scene graph's rooms and the error labels all follow it. If a graph built
+in one variant is used in another where the rooms moved, its room labels are stale too.
 
 | Path | Contents |
 |---|---|
-| `scenes/rooms.yaml` | Hand-labelled ground-truth room polygons (bedroom, living_room, gym, kitchen), shared by all variants |
-| `scenes/specs/*.yaml` | Variant specs (tracked). `v000` = unmodified house |
-| `scenes/reference_tour.csv` | Camera path of the reference tour, used to keep placed objects off the rig's path |
-| `dataset/scenes/<id>/` | Generated, gitignored: `world.sdf`, `gt.json`, `preview.png`, `hydra/` (DSG), `summary.*` |
-| `hydra_aws_sim/scripts/run_tour.sh` | One headless tour of any world, with a clean SIGINT shutdown so Hydra saves its output |
+| `scenes/rooms.yaml` | The 5 hand-labelled regions, their function in the unmodified house, and the room function names |
+| `scenes/layouts.yaml` | Curated layouts per room function (with the regions they use) and furniture groups (bed + nightstands, dining set, ...) |
+| `scenes/specs/*.yaml` | Variant specs (tracked): one layout per room function + optional extra ops. `v000` = unmodified house |
+| `dataset/scenes/<id>/` | Generated, gitignored: `world.sdf`, `gt.json` (incl. `room_plan`: region -> function), `preview.png`, `map.{pgm,yaml}` + `tour.csv` (the tour planned around this variant's furniture), `hydra/` (DSG), `summary.*` |
+| `hydra_aws_sim/scripts/run_tour.sh` | One headless tour of any world, with a clean SIGINT shutdown so Hydra saves its output. Plans on the `map.yaml` next to the world if there is one |
 | `hydra_aws_sim/scripts/run_variants.sh` | `run_tour.sh` + `summarize_dsg.py` for a list of variants |
 
 ### Scene suite (13 scenes)
 
-`v000` is the unmodified house. `v001`–`v012` are seeded random variants (`scenes/specs/`) with
-2–4 moves, 1–2 removals, 1–2 additions, 0–2 duplicates and 0–1 swaps each, 2–6 of them moving
-objects between rooms. Each DSG comes from one headless tour (370–376 s). Built 2026-11-24.
+`v000` is the unmodified house. `v001`–`v012` are curated room plans (rebuilt 2026-11-26). Seven of
+them move at least one room to another region; the others rearrange the furniture inside the rooms.
+
+| Scene | Rooms moved | Layouts | Changed (new) | Removed |
+|---|---|---|---|---|
+| v000 | — | — | 0 | 0 |
+| v001 | dining room → west_north (old bedroom), bedroom → alcove, gym → west_south | + sofa faces TV | 26 | 0 |
+| v002 | living room → west_north, dining room → centre, bedroom → west_south only | + gym mirrored, fridge in the corner | 29 (1) | 0 |
+| v003 | — | twin beds, office corner in the gym, fridge in the corner, bedroom TV removed | 14 (5) | 2 |
+| v004 | — | bed faces north, sofa turned, gym mirrored, dining set in the living room | 24 (1) | 0 |
+| v005 | gym → west_south, dining room → alcove, bedroom → west_north only | + armchair, fridge in the corner | 15 (2) | 0 |
+| v006 | — | bed in the south half, sofa turned, fridge in the corner, gym ball removed | 15 (1) | 1 |
+| v007 | all: living room → west_north, gym → west_south, bedroom → alcove, dining room → centre | + fridge in the corner | 28 (1) | 0 |
+| v008 | dining room → west_north, bedroom → west_south | + armchair, office corner in the gym | 22 (4) | 0 |
+| v009 | — | bed on the west wall, sofa turned, gym mirrored, fridge in the corner | 21 (1) | 0 |
+| v010 | office → west_south, bedroom → west_north only | + sofa faces TV, gym mirrored, dining set in the living room | 23 (3) | 0 |
+| v011 | — | twin beds, armchair, dining set in the living room | 14 (3) | 1 |
+| v012 | dining room → west_north, bedroom → west_south | + gym mirrored, armchair, fridge in the corner, trash can moved | 25 (2) | 0 |
+
+"Changed" counts objects that moved (including things carried along, such as the tableware on a moved
+table), were added, or were duplicated. All 13 build with 0 problems. The remaining notes are a
+few objects more than 3 m from the camera tour, and tour waypoints that now have furniture on them.
+
+**The DSGs of v001–v012 have to be rebuilt** (about 6 min each, about 75 min in total):
+
+```bash
+source /opt/ros/jazzy/setup.bash && source hydra_ws/install/setup.bash
+hydra_ws/src/hydra_aws_sim/scripts/run_variants.sh dataset/scenes/v0{01,02,03,04,05,06,07,08,09,10,11,12}
+uv run diag-scene verify-dsg --all
+```
+
+`diag-scene build` moved the DSGs of the earlier random variants to `dataset/scenes/<id>/stale/<time>/`.
+The task, episode and attribution results further down were computed on those earlier variants, and
+have to be regenerated after the rebuild.
+
+<details><summary>Earlier random suite (2026-11-24, retired): 6–8 random edits per scene</summary>
 
 | Scene | Edits | Hydra rooms | DSG objects | Object recall | Precision | Changes captured |
 |---|---|---|---|---|---|---|
@@ -374,12 +425,10 @@ objects between rooms. Each DSG comes from one headless tour (370–376 s). Buil
 | v011 | 8 | 1 | 45 | 68% | 100% | 6/6 |
 | v012 | 8 | 2 | 49 | 72% | 100% | 8/8 |
 
-- **Rooms:** Hydra produced 1, 2 or 3 rooms. Living room, gym and kitchen are merged in every
-  scene, and v008 split the bedroom in two.
-- **Changes captured** = moved/added/duplicated/swapped objects with a same-class DSG node at the
-  new spot (`diag-scene verify-dsg --all`). No removed object left a node behind. All three misses
-  are `Trash_01_002` moved to spots the camera barely sees; they count as natural missed
-  detections, not stale-graph material.
+Hydra produced 1–3 rooms; living room, gym and kitchen were merged in every scene. These variants
+moved single chairs, trash cans and balls to random free spots, which left every room's layout
+looking like the default house.
+</details>
 
 ### Navigation tasks and the RAG navigator (offline, on saved DSGs)
 

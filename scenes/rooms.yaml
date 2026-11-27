@@ -1,24 +1,37 @@
-# Hand-labelled ground-truth room polygons for the AWS small house (world frame, metres).
-# Drawn once from aws_small_house/maps/turtlebot3_waffle_pi/map.yaml and shared by ALL variants.
-# Polygons are axis-aligned rectangles that tile the house footprint; a point belongs to the first
-# room (in this order) whose polygon contains it. Check with:  uv run diag-scene rooms --plot rooms.png
+# Hand-labelled REGIONS of the AWS small house (world frame, metres), drawn once from the walls and
+# shared by ALL variants. A region is fixed geometry; its FUNCTION (bedroom, dining room, ...) is chosen
+# per variant by the room layouts in scenes/layouts.yaml. `function` below is the function in the
+# unmodified house. Regions are axis-aligned rectangles that tile the house footprint; a point belongs
+# to the first region (in this order) whose polygon contains it.
+# Check with:  uv run diag-scene rooms --plot rooms.png
 #
 # Boundaries:
-#   bedroom | living_room / gym : west wall of the open-plan centre, x = -2.45
-#   living_room | kitchen       : wall stubs at x = 4.85 (north y in [2.0, 3.3], south y in [-5.5, -4.4])
-#   living_room | gym           : open plan, no wall. Chosen at y = 2.0, the line joining the two wall
-#                                 stubs (x = 4.85, y = 2.0 and x = -2.45, y = 0.6..). Everything north of it
-#                                 (fitness equipment, balcony table + chairs) is "gym".
-rooms:
-  - id: bedroom
-    name: bedroom
-    polygon: [[-9.5, -5.7], [-2.45, -5.7], [-2.45, 3.4], [-9.5, 3.4]]
-  - id: living_room
-    name: living room
+#   west_north | west_south : the half-height partition wall (TV wall) of the west wing, y = -1.47
+#   west_* | centre / alcove : west wall of the open-plan centre, x = -2.45
+#   centre | east           : wall stubs at x = 4.85 (north y in [2.0, 3.3], south y in [-5.5, -4.4])
+#   centre | alcove         : open plan, no wall. Chosen at y = 2.0, the line joining the wall stubs.
+regions:
+  - id: west_north
+    function: bedroom
+    polygon: [[-9.5, -1.47], [-2.45, -1.47], [-2.45, 3.4], [-9.5, 3.4]]
+  - id: west_south
+    function: bedroom
+    polygon: [[-9.5, -5.7], [-2.45, -5.7], [-2.45, -1.47], [-9.5, -1.47]]
+  - id: centre
+    function: living_room
     polygon: [[-2.45, -5.7], [4.85, -5.7], [4.85, 2.0], [-2.45, 2.0]]
-  - id: gym
-    name: gym
+  - id: alcove
+    function: gym
     polygon: [[-2.45, 2.0], [4.85, 2.0], [4.85, 5.7], [-2.45, 5.7]]
-  - id: kitchen
-    name: kitchen
+  - id: east
+    function: kitchen
     polygon: [[4.85, -5.9], [9.6, -5.9], [9.6, 3.4], [4.85, 3.4]]
+
+# room functions a region can have, and how instructions name them
+functions:
+  bedroom: bedroom
+  living_room: living room
+  gym: gym
+  kitchen: kitchen
+  dining_room: dining room
+  office: office

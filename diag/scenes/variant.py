@@ -1,64 +1,45 @@
 """Scene variants of the small house: spec -> world SDF + ground truth.
 
-A variant is a YAML spec holding an ordered list of edit operations applied to the base world:
+A variant picks one curated **layout** per room from `scenes/layouts.yaml` and may add its own edit ops:
 
-    id: v001
+    id: v003
     description: free text
-    seed: 1                      # only informational for hand-written specs
-    ops:
-      - {op: move,      model: ChairA_01_005, x: -7.5, y: 1.2, yaw: 0.5}     # absolute (omit = keep)
-      - {op: move,      model: Trash_01_001, dx: 0.5, dy: -1.0}             # or relative
-      - {op: remove,    model: SofaC_01_001}
-      - {op: add,       uri: Vase_01, x: 1.0, y: -3.0, yaw: 0}              # name optional (auto)
-      - {op: duplicate, model: ChairD_01_001, x: 0.0, y: 4.5, yaw: 1.57}     # name optional (auto)
-      - {op: swap,      a: Dumbbell_01_001, b: Trash_01_002}                # exchange x, y, yaw
+    layouts: {bedroom: bed_south, living_room: base, gym: mirrored, kitchen: table_north}
+    ops:                                          # optional, applied after the layouts
+      - {op: move, model: Trash_01_002, x: -3.3, y: 1.0}
 
-Operations refer to models by their name in the *current* world (after the previous ops).
+A layout is itself a list of ops (same syntax). Ops refer to models by their name in the *current*
+world, i.e. after the previous ops:
+
+    move       model: <name> | group: <group>;  x y z yaw (absolute) and/or dx dy dz dyaw (relative).
+               For a group the pose is the pose of its first member (the anchor); all members keep their
+               pose relative to it. Everything resting on a moved object (TV on its cabinet, tableware on
+               the table, ...) is carried along unless `carry: false`.
+    remove     model | group; things resting on it are removed too unless `carry: false`
+    add        uri (see `diag-scene catalog`), x, y, yaw; optional z (default: the model's usual height), name
+    duplicate  model, x, y, yaw; optional name (copies the model, not what rests on it)
+    swap       a, b: exchange x, y and yaw (each keeps its own height; carried items follow)
 """
 from __future__ import annotations
 
-import copy
-import csv
+import dataclasses
+import functools
 import json
 import math
 import pathlib
+import shutil
+import time
 
 import numpy as np
 import yaml
 
-from diag.paths import (AWS_MODELS, BASE_WORLD, MAP_YAML, REPO, SCENES_DIR, SPECS_DIR, VARIANTS_OUT, labels)
+from diag.paths import AWS_MODELS, BASE_WORLD, LAYOUTS_YAML, REPO, SIM_PKG, SPECS_DIR, VARIANTS_OUT, labels
+from diag.scenes import geometry as G
 from diag.scenes import sdf
 from diag.scenes.rooms import Room, load_rooms, room_of
 
-# --- which models the random generator may touch -------------------------------------------------
-# Floor-standing (z ~ 0), small/medium objects: safe to move anywhere on the floor.
-# NOT movable: LightC (wall light, z = 2 m), Vase (on a shelf, z = 1.6 m), tables/cabinets that carry
-# other objects (see `dependents`), wall art, fixed kitchen units.
-MOVABLE_PREFIXES = ("ChairA", "ChairD", "Trash", "Ball", "Dumbbell", "BalconyTable")
-# Swaps exchange two of these (similar footprint, so neither ends up inside other furniture).
-SWAPPABLE_PREFIXES = ("ChairA", "ChairD", "Trash", "Ball", "Dumbbell")
-# Removing these is plausible (people do take out sofas / TVs). Hosts of other objects are still
-# filtered out by `dependents` in the random generator.
-REMOVABLE_PREFIXES = MOVABLE_PREFIXES + ("SofaC", "TV", "NightStand", "ReadingDesk", "FitnessEquipment",
-                                         "Wardrobe", "Refrigerator")
-# Models that can be added from the AWS catalogue (uri suffix after aws_robomaker_residential_).
-ADDABLE = ("ChairA_01", "ChairD_01", "Trash_01", "Ball_01", "Dumbbell_01", "BalconyTable_01")
-
-REFERENCE_TOUR = SCENES_DIR / "reference_tour.csv"
-MIN_OBJECT_SPACING = 0.6   # m between a placed object and any other object (warning below this)
-MIN_WALL_CLEARANCE = 0.25  # m from occupied cells of the 2D map
-MIN_TOUR_CLEARANCE = 0.4   # m from the reference camera path (rig flies at z = 1 m)
-
-
-def dependents(host, models, radius=0.7, dz_min=0.2, dz_max=1.2) -> list[str]:
-    """Objects that probably rest on `host` (close in xy, a little higher). Moving/removing the host
-    would leave them floating. Wall art / ceiling lights far above (> dz_max) are not counted."""
-    out = []
-    for o in models:
-        if o.name != host.name and o.is_object and math.dist(o.xy, host.xy) < radius \
-                and dz_min < o.pose[2] - host.pose[2] < dz_max:
-            out.append(o.name)
-    return out
+WAYPOINTS_YAML = SIM_PKG / "config" / "tour_waypoints.yaml"
+STATUS_OF_OP = {"move": "moved", "swap": "swapped", "add": "added", "duplicate": "duplicated", "remove": "removed"}
 
 
 def model_prefix(name: str) -> str | None:
@@ -77,6 +58,119 @@ def short_uri(uri: str) -> str:
     return uri[len(sdf.URI_PREFIX):] if uri.startswith(sdf.URI_PREFIX) else uri
 
 
+@functools.lru_cache(maxsize=4)
+def house_for(base_text: str) -> G.House:
+    return G.House(sdf.parse_models(base_text))
+
+
+# --- layout library ------------------------------------------------------------------------------
+@dataclasses.dataclass
+class Library:
+    groups: dict[str, list[str]]
+    layouts: dict[str, dict[str, dict]]     # room function -> layout name -> {regions, description, ops}
+
+    @property
+    def functions(self) -> list[str]:
+        return list(self.layouts)
+
+    def layout(self, function: str, name: str) -> dict:
+        if function not in self.layouts:
+            raise SpecError(f"layouts: unknown room function {function!r} "
+                            f"(in {LAYOUTS_YAML.name}: {', '.join(self.layouts)})")
+        if name not in self.layouts[function]:
+            raise SpecError(f"layouts: {function!r} has no layout {name!r} "
+                            f"(available: {', '.join(self.layouts[function])})")
+        return self.layouts[function][name]
+
+    def touched(self, function: str, name: str) -> set[str]:
+        """Models a layout moves, removes or swaps (groups expanded). Two layouts of one variant must not
+        touch the same model: each piece of furniture is placed by exactly one room."""
+        out = set()
+        for op in self.layout(function, name)["ops"]:
+            if op.get("op") in ("move", "remove"):
+                out |= set(self.groups.get(op["group"], [])) if "group" in op else {op.get("model")}
+            elif op.get("op") == "swap":
+                out |= {op.get("a"), op.get("b")}
+        return out
+
+
+def load_library(path=LAYOUTS_YAML) -> Library:
+    from diag.scenes.rooms import base_functions, function_text
+
+    data = yaml.safe_load(open(path)) if pathlib.Path(path).exists() else {}
+    groups = {k: list(v) for k, v in (data.get("groups") or {}).items()}
+    regions, known = set(base_functions()), set(function_text())
+    layouts = {}
+    for function, lays in (data.get("layouts") or {}).items():
+        if function not in known:
+            raise SpecError(f"{pathlib.Path(path).name}: unknown room function {function!r} "
+                            f"(functions are listed in scenes/rooms.yaml)")
+        for name, lay in (lays or {}).items():
+            lay.setdefault("ops", [])
+            lay.setdefault("description", "")
+            lay["regions"] = list(lay.get("regions") or [])
+            bad = [r for r in lay["regions"] if r not in regions]
+            if not lay["regions"] or bad:
+                raise SpecError(f"{pathlib.Path(path).name}: layout {function}/{name} needs `regions:` from "
+                                f"{sorted(regions)} (got {lay['regions']})")
+        layouts[function] = dict(lays or {})
+    return Library(groups, layouts)
+
+
+@dataclasses.dataclass
+class Plan:
+    layouts: list[tuple[str, str]]          # (function, layout name), in library order
+    functions: dict[str, str]               # region -> function
+    ops: list[tuple[str, dict]]             # (source, op)
+
+
+def plan_spec(spec: dict, lib: Library | None = None, require_cover: bool = True) -> Plan:
+    """Resolve a spec's layouts into a room plan. Functions the spec doesn't mention keep their `base`
+    layout if its regions are still free. Every region must end up with exactly one function."""
+    from diag.scenes.rooms import base_functions
+
+    lib = lib or load_library()
+    chosen = dict(spec.get("layouts") or {})
+    for f, n in chosen.items():
+        lib.layout(f, n)
+    claim: dict[str, str] = {}
+    picked = []
+    for f in lib.functions:                                  # explicit choices first
+        if f in chosen:
+            for r in lib.layout(f, chosen[f])["regions"]:
+                if r in claim:
+                    raise SpecError(f"layouts: region {r} is used by both {claim[r]} and {f}/{chosen[f]}")
+                claim[r] = f"{f}/{chosen[f]}"
+            picked.append((f, chosen[f]))
+    for f in lib.functions:                                  # then base layouts where there is room
+        if f not in chosen and "base" in lib.layouts[f]:
+            regs = lib.layouts[f]["base"]["regions"]
+            if not any(r in claim for r in regs):
+                for r in regs:
+                    claim[r] = f"{f}/base"
+                picked.append((f, "base"))
+    missing = [r for r in base_functions() if r not in claim]
+    if missing and require_cover:
+        raise SpecError(f"layouts: no room in region(s) {missing}: choose a layout for them "
+                        f"(see `diag-scene layouts`)")
+    picked.sort(key=lambda fn: lib.functions.index(fn[0]))
+    seen: dict[str, str] = {}
+    for f, n in picked:
+        for m in sorted(lib.touched(f, n)):
+            if m in seen:
+                raise SpecError(f"layouts: {seen[m]} and {f}/{n} both move {m}")
+            seen[m] = f"{f}/{n}"
+    ops = [(f"{f}/{n}", op) for f, n in picked for op in lib.layout(f, n)["ops"]]
+    ops += [(f"ops[{i}]", op) for i, op in enumerate(spec.get("ops") or [])]
+    functions = {r: c.split("/")[0] for r, c in claim.items()}
+    return Plan(picked, functions, ops)
+
+
+def expand_spec(spec: dict, lib: Library | None = None) -> list[tuple[str, dict]]:
+    """(source, op) for every op the spec implies: chosen layouts (in library order), then its own ops."""
+    return plan_spec(spec, lib).ops
+
+
 # --- spec I/O ------------------------------------------------------------------------------------
 def spec_path(spec_id_or_path: str) -> pathlib.Path:
     p = pathlib.Path(spec_id_or_path)
@@ -89,7 +183,8 @@ def load_spec(spec_id_or_path: str) -> dict:
     p = spec_path(spec_id_or_path)
     spec = yaml.safe_load(open(p)) or {}
     spec.setdefault("id", p.stem)
-    spec.setdefault("ops", [])
+    spec["ops"] = spec.get("ops") or []
+    spec["layouts"] = spec.get("layouts") or {}
     spec.setdefault("description", "")
     if spec["id"] != p.stem:
         raise ValueError(f"{p}: id {spec['id']!r} must match the file name {p.stem!r}")
@@ -101,8 +196,11 @@ def dump_spec(spec: dict, path: pathlib.Path) -> None:
     lines = [f"id: {spec['id']}", f"description: {json.dumps(spec.get('description', ''))}"]
     if spec.get("seed") is not None:
         lines.append(f"seed: {spec['seed']}")
-    lines.append("ops:" if spec["ops"] else "ops: []")
-    for op in spec["ops"]:
+    if spec.get("layouts"):
+        lines.append("layouts:")
+        lines += [f"  {room}: {name}" for room, name in spec["layouts"].items()]
+    lines.append("ops:" if spec.get("ops") else "ops: []")
+    for op in spec.get("ops", []):
         items = ", ".join(f"{k}: {_fmt(v)}" for k, v in op.items())
         lines.append(f"  - {{{items}}}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,16 +213,17 @@ def _fmt(v):
     return str(v)
 
 
-# --- applying a spec -----------------------------------------------------------------------------
+# --- applying ops --------------------------------------------------------------------------------
 class SpecError(ValueError):
     pass
 
 
-def _find(models, name, op_i):
+def _find(models, name, where):
     for m in models:
         if m.name == name:
             return m
-    raise SpecError(f"op {op_i}: no active model named {name!r} (use `diag-scene list-models`)")
+    raise SpecError(f"{where}: no model named {name!r} in the world at this point "
+                    f"(see `diag-scene list-models`; earlier ops may have removed or renamed it)")
 
 
 def _new_pose(base_pose, op):
@@ -137,8 +236,22 @@ def _new_pose(base_pose, op):
     if "yaw" in op:
         pose[5] = float(op["yaw"])
     if "dyaw" in op:
-        pose[5] = sdf.yaw_wrap(pose[5] + float(op["dyaw"]))
+        pose[5] += float(op["dyaw"])
+    pose[5] = sdf.yaw_wrap(pose[5])
     return pose
+
+
+def rigid(old_anchor, new_anchor):
+    """Pose -> pose map that takes old_anchor to new_anchor (planar rotation about the anchor + shifts)."""
+    dyaw = new_anchor[5] - old_anchor[5]
+    c, s = math.cos(dyaw), math.sin(dyaw)
+    dz = new_anchor[2] - old_anchor[2]
+
+    def f(p):
+        rx, ry = p[0] - old_anchor[0], p[1] - old_anchor[1]
+        return [new_anchor[0] + c * rx - s * ry, new_anchor[1] + s * rx + c * ry, p[2] + dz,
+                p[3], p[4], sdf.yaw_wrap(p[5] + dyaw)]
+    return f
 
 
 def _default_z(models, uri):
@@ -146,55 +259,138 @@ def _default_z(models, uri):
     return zs[0] if zs else 0.0
 
 
-def apply_spec(spec: dict, base_text: str) -> tuple[str, list[dict]]:
-    """Apply the spec's ops in order. Returns (world text, list of change records)."""
+def support_map(models, house: G.House) -> dict[str, str]:
+    """object -> the object it rests on (or sits in, e.g. a lower shelf). A host must be a floor-standing
+    or wall-mounted object (not a carpet); the resting object's origin must be inside the host's footprint
+    and its lowest point between the host's bottom and 0.3 m above the host's top."""
+    objs = [m for m in models if m.is_object or m.cls == "carpet"]
+    fps = house.footprints(objs)
+    grid = house.grid
+    out = {}
+    for o in objs:
+        fo = fps.get(o.name)
+        if fo is None or fo.zmin < 0.05:          # standing on the floor
+            continue
+        r, c = grid.to_cell(o.xy)
+        best = None
+        for h in objs:
+            fh = fps.get(h.name)
+            if h.name == o.name or fh is None or fh.zmax < 0.03 or not fh.mask[r, c]:
+                continue
+            if fh.zmin + 0.02 <= fo.zmin <= fh.zmax + 0.3 and fh.area > fo.area:
+                if best is None or fh.zmax > fps[best].zmax:   # the highest surface below it
+                    best = h.name
+        if best is not None:
+            out[o.name] = best
+    return out
+
+
+def carried(names: list[str], models, house) -> list[str]:
+    """Everything resting (transitively) on any of `names`, excluding `names` themselves."""
+    sup = support_map(models, house)
+    out, frontier = [], set(names)
+    while frontier:
+        nxt = {o for o, h in sup.items() if h in frontier and o not in names and o not in out}
+        out += sorted(nxt)
+        frontier = nxt
+    return out
+
+
+def _set_poses(text, models, poses: dict[str, list]) -> str:
+    """Set several poses at once (edits from the end of the text so earlier spans stay valid)."""
+    by = {m.name: m for m in models}
+    for name in sorted(poses, key=lambda n: by[n].span[0], reverse=True):
+        text = sdf.set_pose(text, by[name], poses[name])
+    return text
+
+
+def _remove(text, models, names) -> str:
+    by = {m.name: m for m in models}
+    for name in sorted(names, key=lambda n: by[n].span[0], reverse=True):
+        text = sdf.remove_model(text, by[name])
+    return text
+
+
+def _targets(op, lib, models, where) -> list[str]:
+    if ("model" in op) == ("group" in op):
+        raise SpecError(f"{where}: give exactly one of `model:` or `group:`")
+    if "group" in op:
+        if op["group"] not in lib.groups:
+            raise SpecError(f"{where}: unknown group {op['group']!r} (groups: {', '.join(lib.groups)})")
+        names = list(lib.groups[op["group"]])
+    else:
+        names = [op["model"]]
+    for n in names:
+        _find(models, n, where)
+    return names
+
+
+def apply_spec(spec: dict, base_text: str, lib: Library | None = None) -> tuple[str, list[dict]]:
+    """Apply the spec's layouts and ops in order. Returns (world text, list of change records)."""
+    lib = lib or load_library()
+    house = house_for(base_text)
     text = base_text
     changes = []
     n_new = 0
-    for i, op in enumerate(spec["ops"]):
+    for where, op in plan_spec(spec, lib, require_cover=False).ops:
         models = sdf.parse_models(text)
-        names = {m.name for m in models}
+        by = {m.name: m for m in models}
         kind = op.get("op")
+        carry = op.get("carry", True)
+
+        def rec(kind_, name, before, after, **kw):
+            changes.append(dict(op=kind_, id=name, before=before, after=after, source=where, **kw))
+
         if kind == "move":
-            m = _find(models, op["model"], i)
-            pose = _new_pose(m.pose, op)
-            text = sdf.set_pose(text, m, pose)
-            changes.append(dict(op="move", id=m.name, before=m.pose, after=pose))
+            names = _targets(op, lib, models, where)
+            anchor = by[names[0]]
+            f = rigid(anchor.pose, _new_pose(anchor.pose, op))
+            extra = carried(names, models, house) if carry else []
+            poses = {n: f(by[n].pose) for n in names + extra}
+            text = _set_poses(text, models, poses)
+            for n in names + extra:
+                rec("move", n, by[n].pose, poses[n], **({"via": names[0]} if n in extra else {}))
         elif kind == "remove":
-            m = _find(models, op["model"], i)
-            text = sdf.remove_model(text, m)
-            changes.append(dict(op="remove", id=m.name, before=m.pose, after=None))
+            names = _targets(op, lib, models, where)
+            extra = carried(names, models, house) if carry else []
+            text = _remove(text, models, names + extra)
+            for n in names + extra:
+                rec("remove", n, by[n].pose, None, **({"via": names[0]} if n in extra else {}))
         elif kind in ("add", "duplicate"):
             if kind == "add":
+                if "uri" not in op:
+                    raise SpecError(f"{where}: add needs `uri:` (see `diag-scene catalog`)")
                 uri = full_uri(op["uri"])
                 if not (AWS_MODELS / uri).exists():
-                    raise SpecError(f"op {i}: unknown model uri {uri!r} (use `diag-scene catalog`)")
+                    raise SpecError(f"{where}: unknown model uri {uri!r} (see `diag-scene catalog`)")
                 src = None
                 base = [0.0, 0.0, _default_z(models, uri), 0.0, 0.0, 0.0]
             else:
-                src = _find(models, op["model"], i)
+                src = _find(models, op.get("model"), where)
                 uri, base = src.uri, list(src.pose)
             n_new += 1
             name = op.get("name") or f"{short_uri(uri)}_{spec['id']}_{n_new}"
-            if name in names:
-                raise SpecError(f"op {i}: model name {name!r} already exists")
+            if name in by:
+                raise SpecError(f"{where}: model name {name!r} already exists")
             if sdf.label_for_model(name) is None:
-                raise SpecError(f"op {i}: name {name!r} must start with a known model prefix, e.g. "
-                                f"{short_uri(uri)}_...")
+                raise SpecError(f"{where}: name {name!r} must start with a known model prefix, e.g. {short_uri(uri)}_...")
             pose = _new_pose(base, op)
             text = sdf.add_model(text, name, uri, pose)
-            changes.append(dict(op=kind, id=name, source=src.name if src else None, before=None, after=pose))
+            rec(kind, name, None, pose, **({"from": src.name} if src else {}))
         elif kind == "swap":
-            a, b = _find(models, op["a"], i), _find(models, op["b"], i)
+            a, b = _find(models, op.get("a"), where), _find(models, op.get("b"), where)
             # exchange x, y, yaw; each keeps its own z (wall height / table height)
-            pa = [b.pose[0], b.pose[1], a.pose[2], a.pose[3], a.pose[4], b.pose[5]]
-            pb = [a.pose[0], a.pose[1], b.pose[2], b.pose[3], b.pose[4], a.pose[5]]
-            text = sdf.set_pose(text, a, pa)
-            text = sdf.set_pose(text, _find(sdf.parse_models(text), b.name, i), pb)  # spans shifted
-            changes.append(dict(op="swap", id=a.name, other=b.name, before=a.pose, after=pa))
-            changes.append(dict(op="swap", id=b.name, other=a.name, before=b.pose, after=pb))
+            fa = rigid(a.pose, [b.pose[0], b.pose[1], a.pose[2], a.pose[3], a.pose[4], b.pose[5]])
+            fb = rigid(b.pose, [a.pose[0], a.pose[1], b.pose[2], b.pose[3], b.pose[4], a.pose[5]])
+            ea = carried([a.name], models, house) if carry else []
+            eb = carried([b.name], models, house) if carry else []
+            poses = {n: fa(by[n].pose) for n in [a.name] + ea} | {n: fb(by[n].pose) for n in [b.name] + eb}
+            text = _set_poses(text, models, poses)
+            for n in [a.name] + ea + [b.name] + eb:
+                other = b.name if n in [a.name] + ea else a.name
+                rec("swap", n, by[n].pose, poses[n], other=other)
         else:
-            raise SpecError(f"op {i}: unknown op {kind!r} (move | remove | add | duplicate | swap)")
+            raise SpecError(f"{where}: unknown op {kind!r} (move | remove | add | duplicate | swap)")
     return text, changes
 
 
@@ -210,23 +406,31 @@ def gt_objects(text: str, rooms: list[Room]) -> list[dict]:
 
 
 def build_ground_truth(spec: dict, text: str, changes: list[dict], rooms: list[Room], base_text: str) -> dict:
+    """`rooms`: this variant's rooms (region + function). `room` of an object is its room function here;
+    `base_room` is the function of the room it stood in in the unmodified house."""
     objs = gt_objects(text, rooms)
-    base_objs = {o["id"]: o for o in gt_objects(base_text, rooms)}
+    base_objs = {o["id"]: o for o in gt_objects(base_text, load_rooms())}
     status = {}
     for c in changes:
-        status[c["id"]] = {"move": "moved", "swap": "swapped", "add": "added",
-                           "duplicate": "duplicated", "remove": "removed"}[c["op"]]
+        if status.get(c["id"]) in ("added", "duplicated") and c["op"] != "remove":
+            continue                                   # added then moved: still "added"
+        status[c["id"]] = STATUS_OF_OP[c["op"]]
     for o in objs:
-        o["status"] = status.get(o["id"], "unchanged")
-        if o["id"] in base_objs and o["status"] != "unchanged":
-            o["base_pose"] = base_objs[o["id"]]["pose"]
-            o["base_room"] = base_objs[o["id"]]["room"]
+        st = status.get(o["id"], "unchanged")
+        b = base_objs.get(o["id"])
+        if st in ("moved", "swapped") and b is not None and np.allclose(b["pose"], o["pose"], atol=1e-4):
+            st = "unchanged"                           # moved back to where it was
+        o["status"] = st
+        if b is not None and st != "unchanged":
+            o["base_pose"] = b["pose"]
+            o["base_room"] = b["room"]
     ids = {o["id"] for o in objs}
     removed = [dict(base_objs[k], status="removed") for k in base_objs if k not in ids]
     return dict(
         variant=spec["id"], description=spec.get("description", ""), seed=spec.get("seed"),
+        layouts=dict(spec.get("layouts") or {}),
         base_world=str(BASE_WORLD.relative_to(REPO)),
-        rooms=[dict(id=r.id, name=r.name, polygon=r.polygon.tolist()) for r in rooms],
+        rooms=[dict(id=r.id, name=r.name, region=r.region, polygon=r.polygon.tolist()) for r in rooms],
         objects=objs, removed=removed, changes=changes,
     )
 
@@ -248,210 +452,144 @@ def diff_gt(a: dict, b: dict, move_thresh: float = 0.05) -> list[dict]:
     return out
 
 
-# --- placement checks ----------------------------------------------------------------------------
-class FreeSpace:
-    """2D-map clearance + reference tour path, used to validate and sample object placements."""
-
-    def __init__(self, map_yaml=MAP_YAML, tour_csv=REFERENCE_TOUR):
-        from PIL import Image
-        from scipy import ndimage
-
-        info = yaml.safe_load(open(map_yaml))
-        img = np.array(Image.open(pathlib.Path(map_yaml).parent / info["image"]))
-        self.img, self.res, self.origin = img, info["resolution"], info["origin"]
-        free = (255 - img.astype(float)) / 255.0 < info["free_thresh"]
-        self.dist = ndimage.distance_transform_edt(free) * self.res
-        self.tour = None
-        if pathlib.Path(tour_csv).exists():
-            self.tour = np.array([[float(r["x"]), float(r["y"])] for r in csv.DictReader(open(tour_csv))])
-
-    def clearance(self, xy) -> float:
-        c = int((xy[0] - self.origin[0]) / self.res)
-        r = self.img.shape[0] - 1 - int((xy[1] - self.origin[1]) / self.res)
-        if not (0 <= r < self.img.shape[0] and 0 <= c < self.img.shape[1]):
-            return 0.0
-        return float(self.dist[r, c])
-
-    def tour_distance(self, xy) -> float:
-        if self.tour is None or len(self.tour) < 2:
-            return math.inf
-        p, a, b = np.asarray(xy[:2]), self.tour[:-1], self.tour[1:]
-        ab = b - a
-        t = np.clip(((p - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0, 1)
-        return float(np.min(np.linalg.norm(a + t[:, None] * ab - p, axis=1)))
-
-
-def check_placements(gt: dict, rooms: list[Room], fs: FreeSpace, base_text: str | None = None) -> list[str]:
-    """Warnings for objects the spec placed somewhere questionable (does not raise)."""
-    warns = []
-    objs = gt["objects"]
-    partner = {c["id"]: c["other"] for c in gt["changes"] if c["op"] == "swap"}
-    for o in objs:
-        if o["status"] in ("unchanged", "removed"):
-            continue
-        xy = o["pose"][:2]
-        if o["room"] is None:
-            warns.append(f"{o['id']}: outside every room polygon at {np.round(xy, 2).tolist()}")
-        # the 2D map still contains every object's *base* footprint, so for a swap the cells under the
-        # new spot are the partner's old footprint: the clearance test is meaningless there
-        if o["status"] != "swapped" and fs.clearance(xy) < MIN_WALL_CLEARANCE:
-            warns.append(f"{o['id']}: within {MIN_WALL_CLEARANCE} m of a wall/static obstacle in the 2D map "
-                         f"(clearance {fs.clearance(xy):.2f} m)")
-        if fs.tour_distance(xy) < MIN_TOUR_CLEARANCE:
-            warns.append(f"{o['id']}: {fs.tour_distance(xy):.2f} m from the camera tour path "
-                         f"(the rig may fly through it)")
-        if o["pose"][2] > 0.5 and o["status"] in ("moved", "added", "duplicated"):
-            warns.append(f"{o['id']}: z = {o['pose'][2]:.2f} m, not a floor object: is it floating?")
-        for p in objs:
-            if p["id"] not in (o["id"], partner.get(o["id"])):
-                d = math.dist(xy, p["pose"][:2])
-                if d < MIN_OBJECT_SPACING:
-                    warns.append(f"{o['id']}: {d:.2f} m from {p['id']} (overlap?)")
-    if base_text is not None:   # moved/removed objects that were carrying something
-        base_models = [m for m in sdf.parse_models(base_text) if m.is_object]
-        touched = {c["id"] for c in gt["changes"] if c["op"] in ("move", "remove", "swap")}
-        for m in base_models:
-            if m.name in touched:
-                for dep in dependents(m, base_models):
-                    if dep not in touched:
-                        warns.append(f"{m.name}: {dep} rests on it and was not moved: it will float")
-    return warns
-
-
-# --- random generation ---------------------------------------------------------------------------
-def _sample_xy(rng, rooms, fs, occupied, room_id=None, tries=2000):
-    cands = [r for r in rooms if room_id is None or r.id == room_id]
-    for _ in range(tries):
-        r = cands[rng.integers(len(cands))]
-        lo, hi = r.polygon.min(0), r.polygon.max(0)
-        xy = rng.uniform(lo, hi)
-        if not r.contains(xy) or fs.clearance(xy) < 0.45:
-            continue
-        if fs.tour_distance(xy) < MIN_TOUR_CLEARANCE + 0.1:
-            continue
-        if occupied and min(math.dist(xy, o) for o in occupied) < 1.0:
-            continue
-        return [round(float(xy[0]), 3), round(float(xy[1]), 3)], r.id
-    raise RuntimeError("could not sample a free placement")
-
-
-def random_spec(vid: str, seed: int, base_text: str, rooms: list[Room], fs: FreeSpace,
-                n_move=2, n_remove=1, n_add=1, n_duplicate=1, n_swap=1) -> dict:
-    """Seeded random edit list over the base world. Each model is touched by at most one op."""
-    rng = np.random.default_rng(seed)
-    models = [m for m in sdf.parse_models(base_text) if m.is_object]
-    occupied = [m.xy for m in models]
-    hosts = {m.name for m in models if dependents(m, models)}   # never leave something floating
-    used: set[str] = set(hosts)
-
-    def pick(prefixes, k):
-        pool = sorted(m.name for m in models if model_prefix(m.name) in prefixes and m.name not in used)
-        chosen = list(rng.choice(pool, size=min(k, len(pool)), replace=False))
-        used.update(chosen)
-        return chosen
-
-    by_name = {m.name: m for m in models}
-    ops = []
-    for name in pick(MOVABLE_PREFIXES, n_move):
-        xy, _ = _sample_xy(rng, rooms, fs, [o for o in occupied if o != by_name[name].xy])
-        occupied.append(tuple(xy))
-        ops.append(dict(op="move", model=name, x=xy[0], y=xy[1], yaw=round(float(rng.uniform(-math.pi, math.pi)), 3)))
-    for name in pick(REMOVABLE_PREFIXES, n_remove):
-        ops.append(dict(op="remove", model=name))
-    for _ in range(n_add):
-        uri = ADDABLE[rng.integers(len(ADDABLE))]
-        xy, _ = _sample_xy(rng, rooms, fs, occupied)
-        occupied.append(tuple(xy))
-        ops.append(dict(op="add", uri=uri, x=xy[0], y=xy[1], yaw=round(float(rng.uniform(-math.pi, math.pi)), 3)))
-    for name in pick(MOVABLE_PREFIXES, n_duplicate):
-        xy, _ = _sample_xy(rng, rooms, fs, occupied)
-        occupied.append(tuple(xy))
-        ops.append(dict(op="duplicate", model=name, x=xy[0], y=xy[1],
-                        yaw=round(float(rng.uniform(-math.pi, math.pi)), 3)))
-    for _ in range(n_swap):
-        pool = sorted(m.name for m in models if model_prefix(m.name) in SWAPPABLE_PREFIXES and m.name not in used)
-        for _ in range(200):
-            a, b = rng.choice(pool, size=2, replace=False)
-            if by_name[a].label != by_name[b].label and math.dist(by_name[a].xy, by_name[b].xy) > 2.0:
-                break
-        used.update((a, b))
-        ops.append(dict(op="swap", a=str(a), b=str(b)))
-    ops = [{k: (str(v) if isinstance(v, np.str_) else v) for k, v in op.items()} for op in ops]
-    desc = (f"random: {n_move} move, {n_remove} remove, {n_add} add, {n_duplicate} duplicate, {n_swap} swap")
-    return dict(id=vid, description=desc, seed=seed, ops=ops)
-
-
 # --- build ---------------------------------------------------------------------------------------
-def build_variant(spec: dict, out_root=VARIANTS_OUT, base_world=BASE_WORLD, rooms=None, fs=None,
-                  plot=True) -> tuple[pathlib.Path, dict, list[str]]:
-    rooms = rooms or load_rooms()
-    fs = fs or FreeSpace()
-    base_text = pathlib.Path(base_world).read_text()
-    text, changes = apply_spec(spec, base_text)
+def rig_start(text: str) -> tuple[float, float]:
+    i = text.find(sdf.RIG_MARKER)
+    m = sdf.POSE_RE.search(text, i) if i >= 0 else None
+    if m is None:
+        return (5.2, -1.0)
+    x, y = (float(v) for v in m.group(1).split()[:2])
+    return (x, y)
+
+
+def tour_waypoints(path=WAYPOINTS_YAML) -> list[tuple[float, float]]:
+    return [tuple(w) for w in yaml.safe_load(open(path))["waypoints"]]
+
+
+@dataclasses.dataclass
+class Built:
+    text: str
+    gt: dict
+    issues: list            # list[checks.Issue]
+    occupancy: np.ndarray
+    tour: G.TourPlan
+
+
+def evaluate(spec: dict, base_text: str, lib: Library | None = None, require_cover: bool = True) -> Built:
+    """Apply the spec and run every check, without writing anything."""
+    from diag.scenes import checks
+
+    lib = lib or load_library()
+    house = house_for(base_text)
+    plan = plan_spec(spec, lib, require_cover=require_cover)
+    rooms = load_rooms(plan.functions)
+    text, changes = apply_spec(spec, base_text, lib)
     gt = build_ground_truth(spec, text, changes, rooms, base_text)
-    warns = check_placements(gt, rooms, fs, base_text)
-    gt["warnings"] = warns
+    gt["room_plan"] = dict(plan.functions)
+    gt["layouts_used"] = [f"{f}/{n}" for f, n in plan.layouts]
+    models = sdf.parse_models(text)
+    occ = house.occupancy(models)
+    tour = G.plan_tour(house.grid, occ, rig_start(text), tour_waypoints())
+    issues = checks.check_variant(gt, text, base_text, house, rooms, tour)
+    return Built(text, gt, issues, occ, tour)
+
+
+# every plan needs these: the base house's rooms (their furniture has to go somewhere)
+PLAN_FUNCTIONS = ("bedroom", "living_room", "kitchen", "gym")
+
+
+def room_plans(lib: Library | None = None) -> list[dict[str, str]]:
+    """Every statically valid choice of layouts: each region used exactly once, the required room
+    functions (PLAN_FUNCTIONS) present, no model placed by two layouts. Returned as {function: layout} (base included)."""
+    import itertools
+
+    from diag.scenes.rooms import base_functions
+
+    lib = lib or load_library()
+    regions = set(base_functions())
+    options = [[None] + list(lib.layouts[f]) for f in lib.functions]
+    out = []
+    for combo in itertools.product(*options):
+        pick = {f: n for f, n in zip(lib.functions, combo) if n is not None}
+        if any(f not in pick for f in PLAN_FUNCTIONS):
+            continue
+        regs = [r for f, n in pick.items() for r in lib.layout(f, n)["regions"]]
+        if len(regs) != len(set(regs)) or set(regs) != regions:
+            continue
+        touched = [m for f, n in pick.items() for m in lib.touched(f, n)]
+        if len(touched) != len(set(touched)):
+            continue
+        out.append(pick)
+    return out
+
+
+def compose_spec(vid: str, seed: int, base_text: str, lib: Library | None = None, fixed: dict | None = None,
+                 p_base: float = 0.15, tries: int = 50, log=None) -> dict:
+    """Seeded random room plan (functions in `fixed` are pinned to that layout); the first plan without
+    problems wins. Plans keeping many rooms as they are get weight p_base ** (number of base layouts)."""
+    lib = lib or load_library()
+    fixed = dict(fixed or {})
+    for f, n in fixed.items():
+        lib.layout(f, n)
+    plans = [p for p in room_plans(lib) if all(p.get(f) == n for f, n in fixed.items())]
+    if not plans:
+        raise RuntimeError(f"no valid room plan uses {fixed}")
+    w = np.array([p_base ** sum(n == "base" for n in p.values()) for p in plans])
+    rng = np.random.default_rng(seed)
+    order = rng.choice(len(plans), size=len(plans), replace=False, p=w / w.sum())
+    for attempt, i in enumerate(order[:tries]):
+        chosen = {f: n for f, n in plans[i].items() if n != "base"}
+        spec = dict(id=vid, description="composed: " + (", ".join(f"{f}={n}" for f, n in chosen.items()) or "base"),
+                    seed=seed, layouts=chosen, ops=[])
+        try:
+            b = evaluate(spec, base_text, lib)
+        except SpecError as e:
+            log and log(f"attempt {attempt}: {e}")
+            continue
+        probs = [i for i in b.issues if i.severity == "problem"]
+        if probs:
+            log and log(f"attempt {attempt}: rejected {chosen}: {probs[0]}")
+            continue
+        return spec
+    raise RuntimeError(f"no problem-free room plan found in {min(tries, len(plans))} attempts")
+
+
+def _retire_stale_dsg(out: pathlib.Path, new_text: str) -> str | None:
+    """If the variant's world changed since its DSG was built, move the old DSG and summary aside so
+    run_variants.sh does not skip it and nothing reads a DSG of a different world."""
+    old = out / "world.sdf"
+    if not old.exists() or old.read_text() == new_text:
+        return None
+    leftovers = [p for p in ("hydra", "summary.txt", "summary.json", "dsg.png") if (out / p).exists()]
+    if not leftovers:
+        return None
+    dest = out / "stale" / time.strftime("%Y%m%d-%H%M%S")
+    dest.mkdir(parents=True, exist_ok=True)
+    for p in leftovers:
+        shutil.move(str(out / p), str(dest / p))
+    return str(dest.relative_to(out.parent.parent))
+
+
+def build_variant(spec: dict, out_root=VARIANTS_OUT, base_world=BASE_WORLD, plot=True,
+                  lib: Library | None = None) -> tuple[pathlib.Path, dict, list]:
+    from diag.scenes import preview
+
+    lib = lib or load_library()
+    base_text = pathlib.Path(base_world).read_text()
+    b = evaluate(spec, base_text, lib)
+    b.gt["issues"] = [i.as_dict() for i in b.issues]
+    b.gt["warnings"] = [str(i) for i in b.issues]          # flat strings (older readers)
     out = pathlib.Path(out_root) / spec["id"]
     out.mkdir(parents=True, exist_ok=True)
-    (out / "world.sdf").write_text(text)
-    json.dump(gt, open(out / "gt.json", "w"), indent=1)
+    stale = _retire_stale_dsg(out, b.text)
+    if stale:
+        b.gt["retired_dsg"] = stale
+    (out / "world.sdf").write_text(b.text)
+    json.dump(b.gt, open(out / "gt.json", "w"), indent=1)
     dump_spec(spec, out / "spec.yaml")
+    house = house_for(base_text)
+    house.write_map(b.occupancy, out / "map")
+    np.savetxt(out / "tour.csv", b.tour.path, fmt="%.3f", delimiter=",", header="x,y", comments="")
     if plot:
-        plot_variant(gt, fs, out / "preview.png", base_gt=dict(objects=gt_objects(base_text, rooms)))
-    return out, gt, warns
-
-
-def plot_variant(gt: dict, fs: FreeSpace, path, base_gt=None, dsg_objects=None):
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    img, res, (ox, oy, _) = fs.img, fs.res, fs.origin
-    fig, ax = plt.subplots(figsize=(15, 9))
-    ax.imshow(img, cmap="gray", extent=[ox, ox + img.shape[1] * res, oy, oy + img.shape[0] * res], alpha=0.45)
-    cmap = plt.get_cmap("Pastel1")
-    for i, r in enumerate(gt["rooms"]):
-        poly = np.array(r["polygon"] + [r["polygon"][0]])
-        ax.fill(poly[:, 0], poly[:, 1], color=cmap(i), alpha=0.35, zorder=0)
-        c = np.mean(r["polygon"], axis=0)
-        ax.text(c[0], c[1], r["id"], fontsize=13, alpha=0.6, ha="center", weight="bold")
-    if fs.tour is not None:
-        ax.plot(fs.tour[:, 0], fs.tour[:, 1], "-", color="tab:orange", lw=0.8, alpha=0.6, label="reference tour")
-    colors = dict(unchanged="k", moved="tab:blue", swapped="tab:purple", added="tab:green", duplicated="tab:olive")
-    for o in gt["objects"]:
-        x, y = o["pose"][:2]
-        st = o["status"]
-        ax.scatter(x, y, s=18 if st == "unchanged" else 60, c=colors[st], zorder=4)
-        if st != "unchanged":
-            ax.annotate(f"{o['id']} ({o['cls']})", (x, y), fontsize=7, xytext=(4, 4), textcoords="offset points",
-                        color=colors[st], weight="bold")
-            if "base_pose" in o:
-                bx, by = o["base_pose"][:2]
-                ax.annotate("", (x, y), (bx, by), arrowprops=dict(arrowstyle="->", color=colors[st], lw=1.2))
-        else:
-            ax.annotate(o["cls"], (x, y), fontsize=5, xytext=(2, 2), textcoords="offset points", alpha=0.6)
-    for o in gt.get("removed", []):
-        x, y = o["pose"][:2]
-        ax.scatter(x, y, marker="X", s=90, c="tab:red", zorder=5)
-        ax.annotate(f"{o['id']} removed", (x, y), fontsize=7, color="tab:red", xytext=(4, -9),
-                    textcoords="offset points", weight="bold")
-    if dsg_objects is not None:
-        for p in dsg_objects:
-            ax.scatter(*p[:2], s=45, facecolors="none", edgecolors="tab:cyan", lw=1.2, zorder=3)
-        ax.scatter([], [], s=45, facecolors="none", edgecolors="tab:cyan", label="DSG object")
-    for st, c in colors.items():
-        ax.scatter([], [], c=c, label=st)
-    ax.scatter([], [], marker="X", c="tab:red", label="removed")
-    ax.set_xlim(-10, 10)
-    ax.set_ylim(-6.2, 6.0)
-    ax.set_xticks(np.arange(-10, 10.01, 1.0))
-    ax.set_yticks(np.arange(-6, 6.01, 1.0))
-    ax.tick_params(labelsize=8)
-    ax.set_aspect("equal")
-    ax.grid(alpha=0.3)
-    ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), fontsize=8)
-    ax.set_title(f"variant {gt['variant']}: {gt.get('description', '')}")
-    fig.tight_layout()
-    fig.savefig(path, dpi=100)
-    plt.close(fig)
+        preview.plot_variant(b.gt, b.text, base_text, house, b.tour, out / "preview.png")
+    return out, b.gt, b.issues

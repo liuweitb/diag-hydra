@@ -23,7 +23,7 @@ import pathlib
 import numpy as np
 
 from diag.paths import LABEL_NAMES, OBJECT_LABELS
-from diag.scenes.rooms import Room, load_rooms, room_of
+from diag.scenes.rooms import Room, function_text, room_of, scene_rooms, unique_rooms
 
 OBJECTS, PLACES, ROOMS = (2, 0), (3, 0), (4, 0)
 
@@ -33,8 +33,10 @@ ROOM_EVIDENCE = {
     "living room": {"sofa": 3.0, "tv": 2.0},
     "kitchen": {"appliance": 1.0, "cabinet": 1.0},
     "gym": {"fitness_equipment": 3.0},
+    "dining room": {"table": 1.0, "chair": 0.5},
+    "office": {"desk": 2.0},
 }
-ORACLE_ROOM_NAMES = {"bedroom": "bedroom", "living_room": "living room", "gym": "gym", "kitchen": "kitchen"}
+ORACLE_ROOM_NAMES = function_text()   # room function id -> name
 
 
 @dataclasses.dataclass
@@ -91,11 +93,12 @@ class SceneGraph:
 
 
 def name_room(classes: list[str]) -> str:
-    """Room type with the most evidence among the contained object classes (ties: dict order)."""
+    """Room type with the most evidence among the contained object classes (ties: dict order); "room" if
+    no type reaches 1.0 (e.g. a lone chair)."""
     counts = collections.Counter(classes)
     scores = {name: sum(w * counts[c] for c, w in ev.items()) for name, ev in ROOM_EVIDENCE.items()}
     best = max(scores.values())
-    return next(n for n, s in scores.items() if s == best) if best > 0 else "room"
+    return next(n for n, s in scores.items() if s == best) if best >= 1.0 else "room"
 
 
 def load_dsg(path: str | pathlib.Path, scene: str = "", room_mode: str = "hydra",
@@ -139,11 +142,11 @@ def load_dsg(path: str | pathlib.Path, scene: str = "", room_mode: str = "hydra"
             room_nodes.append(RoomNode(rid[h], name_room(classes), [round(v, 3) for v in nodes[h]["attributes"]["position"]],
                                        n_places[h]))
     elif room_mode == "oracle":
-        rooms = rooms or load_rooms()
+        rooms = rooms or scene_rooms(scene)      # the rooms of the scene the graph was built in
         for o in out:
             o.room = room_of(o.xy, rooms)
-        room_nodes = [RoomNode(r.id, ORACLE_ROOM_NAMES.get(r.id, r.name), [round(float(v), 3) for v in r.polygon.mean(0)] + [1.5])
-                      for r in rooms]
+        room_nodes = [RoomNode(rid, ORACLE_ROOM_NAMES.get(rid, name), [round(float(v), 3) for v in c] + [1.5])
+                      for rid, name, c in unique_rooms(rooms)]
     else:
         raise ValueError(f"room_mode must be hydra or oracle, not {room_mode!r}")
     return SceneGraph(scene, room_mode, out, room_nodes, end_time)

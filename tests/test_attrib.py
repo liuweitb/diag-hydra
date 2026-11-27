@@ -70,6 +70,9 @@ def v1():
     from diag.dsg import load_dsg, scene_dsg_path
     eps = [json.loads(l) for _, l in zip(range(150), open(p))]
     scenes = {e["build_scene"] for e in eps}
+    missing = sorted(s for s in scenes if not scene_dsg_path(s).exists())
+    if missing:
+        pytest.skip(f"dataset_v1 needs the DSGs of {missing} (rebuild them with run_variants.sh)")
     graphs = {(s, m): load_dsg(scene_dsg_path(s), s, m) for s in scenes for m in ("hydra", "oracle")}
     return eps, graphs
 

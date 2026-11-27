@@ -21,6 +21,7 @@ import math
 import pathlib
 
 import numpy as np
+from diag.scenes.rooms import function_text
 
 REL_RADIUS = 1.5          # m: "next to" holds if an object of the reference class is this close
 # A generated (unambiguous) task must stay unambiguous under DSG position noise: no *other* instance may
@@ -28,7 +29,7 @@ REL_RADIUS = 1.5          # m: "next to" holds if an object of the reference cla
 # differ by up to a few tens of cm, which otherwise flips borderline "next to" relations).
 REL_MARGIN = 0.5
 SUCCESS_RADIUS = 1.0      # m: default success radius around the goal
-ROOM_TEXT = {"bedroom": "bedroom", "living_room": "living room", "gym": "gym", "kitchen": "kitchen"}
+ROOM_TEXT = function_text()   # room function id -> text, e.g. dining_room -> "dining room" (scenes/rooms.yaml)
 CLASS_TEXT = {"tv": "TV", "trashcan": "trash can", "fitness_equipment": "fitness equipment"}
 # Classes that make poor *targets* (tiny, on walls/ceiling, rarely detected) are still allowed as
 # references. Paintings are kept as targets but are subsampled by the dataset builder.

@@ -1,12 +1,8 @@
 id: v008
-description: "random: 4 move, 1 remove, 1 add, 1 duplicate, 1 swap"
-seed: 8
-ops:
-  - {op: move, model: Trash_01_001, x: 0.271, y: 2.396, yaw: -0.132}
-  - {op: move, model: ChairA_01_001, x: -0.688, y: -3.72, yaw: -1.981}
-  - {op: move, model: Trash_01_002, x: -7.696, y: -0.323, yaw: 0.655}
-  - {op: move, model: ChairA_01_005, x: 5.712, y: -2.23, yaw: -0.67}
-  - {op: remove, model: BalconyTable_01_001}
-  - {op: add, uri: Dumbbell_01, x: -8.822, y: -2.371, yaw: -0.25}
-  - {op: duplicate, model: ChairD_01_002, x: 3.879, y: 2.192, yaw: 2.866}
-  - {op: swap, a: ChairD_01_001, b: Ball_01_001}
+description: "bedroom south of the partition, dining room north of it; armchair; office corner in the gym"
+layouts:
+  bedroom: south_half
+  dining_room: west_north
+  living_room: armchair
+  gym: office_corner
+ops: []

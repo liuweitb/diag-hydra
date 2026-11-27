@@ -14,6 +14,7 @@ AWS_MODELS = AWS_PKG / "models"
 SCENES_DIR = REPO / "scenes"            # tracked: hand-editable specs + room polygons
 SPECS_DIR = SCENES_DIR / "specs"
 ROOMS_YAML = SCENES_DIR / "rooms.yaml"
+LAYOUTS_YAML = SCENES_DIR / "layouts.yaml"   # curated per-room furniture layouts + furniture groups
 DATASET_DIR = REPO / "dataset"          # untracked: generated worlds, GT, DSGs
 VARIANTS_OUT = DATASET_DIR / "scenes"
 

@@ -53,10 +53,10 @@ def plot(ep, sg, replayed, out):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from diag.scenes.rooms import load_rooms
+    from diag.scenes.rooms import scene_rooms
 
     fig, ax = plt.subplots(figsize=(9, 6), dpi=130)
-    for r in load_rooms():
+    for r in scene_rooms(ep["scene"]):
         poly = np.vstack([r.polygon, r.polygon[:1]])
         ax.plot(poly[:, 0], poly[:, 1], color=GRID, lw=2, zorder=0)
         c = r.polygon.mean(0)

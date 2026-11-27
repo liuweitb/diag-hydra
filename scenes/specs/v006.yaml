@@ -1,10 +1,8 @@
 id: v006
-description: "random: 2 move, 1 remove, 2 add, 1 duplicate, 0 swap"
-seed: 6
+description: "bed in the south half; sofa turned; fridge in the corner; exercise ball put away"
+layouts:
+  bedroom: bed_south
+  living_room: sofa_turned
+  kitchen: fridge_corner
 ops:
-  - {op: move, model: ChairA_01_003, x: 0.602, y: 1.13, yaw: -0.288}
-  - {op: move, model: ChairA_01_005, x: 3.877, y: 0.674, yaw: 2.48}
-  - {op: remove, model: ChairA_01_004}
-  - {op: add, uri: ChairA_01, x: 4.759, y: 1.301, yaw: 1.68}
-  - {op: add, uri: Trash_01, x: -5.462, y: -2.846, yaw: 1.768}
-  - {op: duplicate, model: Ball_01_003, x: 3.917, y: -1.914, yaw: -0.151}
+  - {op: remove, model: Ball_01_001}
