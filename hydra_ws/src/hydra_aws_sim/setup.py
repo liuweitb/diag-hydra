@@ -6,6 +6,11 @@ from setuptools import setup
 package_name = "hydra_aws_sim"
 
 
+def files(pattern):
+    """glob() restricted to regular files (skips __pycache__ and other dirs)."""
+    return [f for f in glob(pattern) if os.path.isfile(f)]
+
+
 def tree(src, dest):
     """data_files entries that mirror directory `src` into share/<pkg>/<dest>."""
     out = []
@@ -24,10 +29,10 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/launch", glob("launch/*")),
-        ("share/" + package_name + "/config", glob("config/*")),
-        ("share/" + package_name + "/worlds", glob("worlds/*")),
-        ("share/" + package_name + "/scripts", glob("scripts/*")),
+        ("share/" + package_name + "/launch", files("launch/*")),
+        ("share/" + package_name + "/config", files("config/*")),
+        ("share/" + package_name + "/worlds", files("worlds/*")),
+        ("share/" + package_name + "/scripts", files("scripts/*")),
     ]
     + tree("models", "models"),
     install_requires=["setuptools"],

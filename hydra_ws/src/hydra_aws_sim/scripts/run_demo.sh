@@ -33,7 +33,7 @@ MAP_YAML=$(dirname "$WORLD")/scene_map.yaml
 
 echo "[run_demo] world=$WORLD gui=$GUI domain=$ROS_DOMAIN_ID"
 setsid bash -c "
-  ros2 launch hydra_aws_sim aws_small_house.launch.yaml gui:=$GUI rviz:=false run_hydra:=false \
+  ros2 launch hydra_aws_sim aws_small_house.launch.py gui:=$GUI rviz:=false run_hydra:=false \
       spin_at_waypoints:=false speed:=$SPEED world:='$WORLD' waypoints:='$WAYPOINTS' map_yaml:='$MAP_YAML' &
   ros2 run ros_gz_bridge parameter_bridge '/demo/overhead@sensor_msgs/msg/Image[gz.msgs.Image' \
       --ros-args -p use_sim_time:=true &

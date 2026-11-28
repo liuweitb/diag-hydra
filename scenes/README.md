@@ -218,7 +218,7 @@ Other ways to get coordinates:
 
   ```bash
   source /opt/ros/jazzy/setup.bash && source hydra_ws/install/setup.bash
-  ros2 launch hydra_aws_sim aws_small_house.launch.yaml world:=$PWD/dataset/scenes/v003/world.sdf \
+  ros2 launch hydra_aws_sim aws_small_house.launch.py world:=$PWD/dataset/scenes/v003/world.sdf \
       gui:=true run_hydra:=false drive:=false rviz:=false
   ```
 

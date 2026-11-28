@@ -19,9 +19,9 @@ tour_driver ─► /rig/cmd_vel          hydra_ros ─► 3D scene graph (~/.hyd
 cd hydra_ws
 colcon build --packages-select aws_robomaker_small_house_world hydra_aws_sim
 source install/setup.bash
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml               # headless sim + RViz
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml gui:=true     # also show Gazebo
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml rviz:=false   # fully headless
+ros2 launch hydra_aws_sim aws_small_house.launch.py               # headless sim + RViz
+ros2 launch hydra_aws_sim aws_small_house.launch.py gui:=true     # also show Gazebo
+ros2 launch hydra_aws_sim aws_small_house.launch.py rviz:=false   # fully headless
 ```
 
 The tour takes ~6 min of sim time. Stop with Ctrl-C; Hydra then writes its outputs to

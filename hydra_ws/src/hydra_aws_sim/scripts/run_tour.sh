@@ -20,7 +20,7 @@ MAP_ARG=()
 [ -f "$(dirname "$WORLD")/map.yaml" ] && MAP_ARG=(map_yaml:="$(dirname "$WORLD")/map.yaml")
 
 echo "[run_tour] world=$WORLD log=$LOG_PATH domain=$ROS_DOMAIN_ID partition=$GZ_PARTITION ${MAP_ARG[*]:-}"
-setsid ros2 launch hydra_aws_sim aws_small_house.launch.yaml \
+setsid ros2 launch hydra_aws_sim aws_small_house.launch.py \
     rviz:=false gui:=false world:="$WORLD" log_path:="$LOG_PATH" "${MAP_ARG[@]}" > "$CONSOLE" 2>&1 &
 PID=$!
 PGID=$(ps -o pgid= "$PID" | tr -d ' ')

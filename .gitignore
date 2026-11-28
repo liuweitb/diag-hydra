@@ -15,3 +15,5 @@ hydra_ws/third_party/
 
 # API keys for the cloud LLM (see README)
 .env
+.cache/neocmakelsp/
+.pytest_cache/

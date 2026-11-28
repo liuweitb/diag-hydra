@@ -18,6 +18,13 @@ Gazebo segmentation camera renders those tags. No segmentation network is involv
    - [Patch the AWS world package (required on Jazzy)](#patch-the-aws-world-package-required-on-jazzy)
 3. [Build](#3-build)
 4. [Run](#4-run)
+   - [4.1 One-time setup](#41-one-time-setup)
+   - [4.2 Stage 1: scene variants](#42-stage-1-scene-variants)
+   - [4.3 Stage 2: Hydra scene graphs](#43-stage-2-hydra-scene-graphs)
+   - [4.4 Stage 3: tasks and clean navigation](#44-stage-3-tasks-and-clean-navigation)
+   - [4.5 Stage 4: error-injected episode dataset](#45-stage-4-error-injected-episode-dataset)
+   - [4.6 Stage 5: error attribution](#46-stage-5-error-attribution)
+   - [4.7 Demos (optional)](#47-demos-optional)
    - [Launch arguments](#launch-arguments)
    - [Manual driving](#manual-driving)
    - [View a scene in Gazebo only](#view-a-scene-in-gazebo-only)
@@ -103,12 +110,91 @@ source install/setup.bash
 
 ## 4. Run
 
+The pipeline has five stages. Stages 1 and 3–5 are plain Python (`uv run ...`, from the repo root).
+Stage 2 runs Gazebo + Hydra and needs the ROS workspace sourced. Every stage reads the previous
+stage's output from `dataset/`, so you can stop after any stage and continue later. The commands
+below share the shell variables `$S` (scene list, set in stage 3) and `$D` (dataset, set in stage 4).
+
+| Stage | What it does | Command | Output | Time / cost |
+|---|---|---|---|---|
+| 1 | Build the scene variants | `diag-scene build` | `dataset/scenes/<id>/` (world, ground truth, tour map) | fast |
+| 2 | Build a Hydra scene graph per variant | `run_variants.sh` | `dataset/scenes/<id>/hydra/backend/dsg.json` | ~6 min per scene |
+| 3 | Generate tasks, run the navigator on clean graphs | `diag-nav tasks`, `diag-nav run` | `dataset/tasks/`, `dataset/episodes/` | one LLM call per episode |
+| 4 | Inject errors, build the labelled episode dataset | `diag-nav dataset` | `dataset/episodes/<name>.jsonl` | ~25 min |
+| 5 | Attribute failures to error types, write the report | `diag-attrib` | `docs/results/` | thousands of LLM calls (cached) |
+
+The reasoning behind each stage is in [`docs/pipeline.md`](docs/pipeline.md); details and results
+are in [§9](#9-scene-variants-and-the-diag-package).
+
+### 4.1 One-time setup
+
+```bash
+# ROS side (stage 2): build the workspace once (§3)
+# Python side (stages 1, 3-5)
+uv sync && uv run pytest -q
+cp .env.example .env          # put your key in DIAG_LLM_API_KEY (or export OPENAI_API_KEY); needed from stage 3 on
+```
+
+See [LLM backend](#llm-backend-cloud-model-default-or-local-ollama) to use another provider or local Ollama.
+
+### 4.2 Stage 1: scene variants
+
+**How it works.** `v000` is the unmodified AWS house. Every other variant rearranges it the way people
+rearrange a home. The house is split into five fixed regions (`scenes/rooms.yaml`), and a variant spec
+(`scenes/specs/<id>.yaml`) gives each region a room function (bedroom, kitchen, ...) and picks one
+hand-curated furniture layout per function from `scenes/layouts.yaml`. So rooms can move between
+regions, and furniture can move within a room. Furniture groups (bed + nightstands, a dining set)
+move together and carry what rests on them. The build places every model, then checks the result:
+no collisions, wall-backed furniture against a wall, every object in a room it belongs in, every
+region reachable, and a camera tour that can still be planned. It also rasterizes the furniture into a
+2D map so the tour in stage 2 plans around it. The ground truth (`gt.json`) records each object's
+class, pose and room *in this variant*; tasks and error labels in later stages are computed from it.
+
+```bash
+uv run diag-scene build --all           # every spec in scenes/specs/ (v000-v012); or: diag-scene build v003
+```
+
+Each variant gets `world.sdf`, `gt.json`, `preview.png` and a tour map in `dataset/scenes/<id>/`. The build
+reports any placement problem (collisions, unreachable regions, ...). Add `--strict` to fail on them.
+To edit or add variants, see [`scenes/README.md`](scenes/README.md).
+
+### 4.3 Stage 2: Hydra scene graphs
+
+**How it works.** `run_tour.sh` launches Gazebo with the variant's world and a floating RGB-D camera
+rig. The tour driver plans an A* path on the variant's map through 12 waypoints and spins 360° at
+each one. Semantics come from a Gazebo segmentation camera that renders each model's ground-truth
+class, so there is no segmentation network. Hydra turns depth, labels and ground-truth odometry into a
+3D scene graph: mesh/objects → places → rooms → building. Each object node has a class, position,
+bounding box and last-seen time. When the driver logs `tour finished`, the script sends SIGINT so
+Hydra saves the graph (it saves nothing if killed). `summarize_dsg.py` then matches the graph's objects
+to the ground truth by class within 1 m, and `verify-dsg` checks that every object this variant moved or
+added has a same-class node at its new spot, and that removed objects have none at their old spot. Each run uses its own `ROS_DOMAIN_ID` and `GZ_PARTITION`, so a stray
+sim can't interfere. [§6](#6-how-it-works) describes the ROS/Gazebo plumbing.
+
+
+In a shell with the ROS workspace sourced, run one headless tour per variant (about 6 min each):
+
+```bash
+source /opt/ros/jazzy/setup.bash && source hydra_ws/install/setup.bash
+hydra_ws/src/hydra_aws_sim/scripts/run_variants.sh dataset/scenes/v0{00,01,02,03,04,05,06,07,08,09,10,11,12}
+uv run diag-scene verify-dsg --all      # check each variant's changes made it into its DSG
+```
+
+`run_variants.sh` skips variants that already have a DSG (`--force` rebuilds them). For each variant
+it writes the DSG to `<id>/hydra/` and a summary to `<id>/summary.{txt,json}` and `<id>/dsg.png`
+(see [§5](#5-outputs-and-analysis)). To run a single world, use
+`run_tour.sh <world.sdf> <log_path> [max_minutes]` from the same directory.
+
+#### Watching a tour live
+
+To see Hydra build the scene graph in RViz, launch the sim directly instead:
+
 ```bash
 cd hydra_ws && source install/setup.bash
 
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml                 # headless Gazebo + Hydra + RViz
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml gui:=true       # also open the Gazebo GUI
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml rviz:=false     # fully headless
+ros2 launch hydra_aws_sim aws_small_house.launch.py                 # headless Gazebo + Hydra + RViz
+ros2 launch hydra_aws_sim aws_small_house.launch.py gui:=true       # also open the Gazebo GUI
+ros2 launch hydra_aws_sim aws_small_house.launch.py rviz:=false     # fully headless
 ```
 
 What happens:
@@ -121,7 +207,137 @@ What happens:
 5. **Press Ctrl-C.** On shutdown, Hydra writes its outputs (see §5). If the process is killed
    with SIGKILL instead, nothing is saved.
 
+This runs the unmodified house and writes to `~/.hydra/aws_small_house`. For a variant, pass
+`world:=$PWD/../dataset/scenes/<id>/world.sdf` (an absolute path) and
+`map_yaml:=$PWD/../dataset/scenes/<id>/map.yaml`.
+
+### 4.4 Stage 3: tasks and clean navigation
+
+**How it works.**
+- **Tasks** (`diag/tasks.py`) are generated from each variant's ground truth, using up to three
+  qualifiers: class, room, and "next to <class>" (within 1.5 m), e.g. "Find the trash can next to the
+  table in the living room." A task is kept only if its qualifiers single out exactly one object, even
+  when "next to" is widened by 0.5 m. The success radius is 1 m.
+- **The scene graph** (`diag/dsg.py`) is loaded from `dsg.json` in one of two room modes. `hydra` uses
+  Hydra's own rooms, named from their contents (bed → bedroom), so Hydra's real room-segmentation
+  mistakes reach the navigator. `oracle` puts each object in the hand-labelled room it lies in.
+- **The RAG navigator** (`diag/nav.py`) writes one text chunk per object (class, position, room,
+  3 nearest objects) and one per room. It embeds the instruction and retrieves the top-k object chunks
+  (k = 8); room chunks are always included. The LLM then picks one retrieved node through a JSON
+  schema whose `target` is an enum of the retrieved IDs, so it can't return an invalid ID. It also
+  gives a reason and a confidence. The episode succeeds if the chosen node is within 1 m of the goal.
+- Every step (query, retrieved chunks and scores, prompt, raw output, log-probs, choice, distance)
+  is logged in the episode record. Stage 5 works from this log.
+
+
+```bash
+S="v000 v001 v002 v003 v004 v005 v006 v007 v008 v009 v010 v011 v012"
+uv run diag-nav tasks --scenes $S                                   # -> dataset/tasks/<scene>.jsonl
+uv run diag-nav run --scenes $S --room-modes hydra oracle --k 8 \
+    --out dataset/episodes/clean_k8_cloud.jsonl                     # --model defaults to $DIAG_LLM_MODEL
+uv run diag-nav report dataset/episodes/clean_k8_cloud.jsonl
+```
+
+`diag-nav tasks` must run first: both `run` and the stage 4 `dataset` command read the task files.
+The `run` step is a baseline (no injected errors) and is not needed by later stages.
+
+### 4.5 Stage 4: error-injected episode dataset
+
+**How it works.** Real failures are too few, and almost all of them are room merges, so each of the
+seven error types has an injector (`diag/inject.py`):
+
+| Error type | Injection |
+|---|---|
+| Stale scene graph | navigate with the graph from another variant, where the target or a reference object moved |
+| Missed detection | remove the target node, or all reference nodes |
+| Misclassification | relabel the target or a reference node |
+| Room segmentation | move the target to another room, merge rooms, or move a same-class node into the named room |
+| Ambiguous instruction | drop the room or "next to" qualifier so more than one object matches |
+| Retrieval failure | lower k, add distractor chunks, or add noise to the embeddings |
+| LLM reasoning | a misleading hint plus sampled decoding (T = 1.5) |
+
+The dataset has one category per plan: clean, each single error, 13 pairs and 5 triples, with
+`--per-category` episodes each. After the navigator runs, **ground-truth labels** (`diag/labels.py`)
+are computed by checks that compare the graph, retrieval and choice with the ground truth. The same
+checks run on every episode, so they also catch natural errors (e.g. Hydra's room merges), and a plan
+whose injection didn't take effect is rejected and redrawn. A later stage is only blamed when its
+input was good enough: a misclassified target that isn't retrieved counts as misclassification, not
+also as a retrieval failure.
+
+
+```bash
+D=dataset/episodes/dataset_cloud.jsonl
+uv run diag-nav dataset --scenes $S --per-category 40 --out $D
+uv run diag-nav dataset-report $D
+```
+
+Use a new file name for each navigator model; don't mix episodes from different navigators
+(see [LLM backend](#llm-backend-cloud-model-default-or-local-ollama)).
+
+### 4.6 Stage 5: error attribution
+
+**How it works.** For each *failed* episode, an attributor outputs one probability per error type
+(several can be true at once). Methods (a)–(c) only see what the robot has at test time: the
+instruction, the graph it used, the retrieval results, and the LLM's output and confidences. They
+never see ground truth, labels, or the injection plan.
+
+- **Evidence features** (`diag/attrib/features.py`): 29 features that re-check the pipeline's own
+  intermediate results against the instruction. For example: no node of the class (→ missed detection),
+  the class exists but nothing fits (→ misclassification), matches only when the room is ignored
+  (→ room segmentation), two or more matches (→ ambiguity), a match exists but wasn't retrieved
+  (→ retrieval), a fitting node was retrieved but not chosen (→ LLM). A stale graph looks consistent
+  but still fails.
+- **(a) Rules:** one hand-written rule per type over the features; its precision on the training
+  folds becomes its probability.
+- **(b) Logistic regression:** one per type on the 29 features, Platt-calibrated.
+- **(c) LLM attributor:** a small LLM reads the failure trace (optionally with few-shot examples and
+  the features as text) and answers per type, either with a number or as true/false with token
+  log-probs. The output is Platt-calibrated per type.
+- **(d) Oracle replay:** replaces one stage at a time with its ground-truth oracle and re-runs the
+  navigator; the type is to blame if that fix turns the failure into a success. `--shapley N` also
+  computes exact Shapley values over all 128 combinations of fixes for N episodes. It needs ground
+  truth, so it is an upper bound, not a deployable method.
+
+Evaluation uses scene-grouped 4-fold cross-validation: everything fitted (rule precisions,
+regressions, calibration, few-shot examples) comes from scenes other than the test scene.
+Full details: [`docs/pipeline.md` §5](docs/pipeline.md#5-error-attribution).
+
+
+```bash
+uv run diag-attrib llm    --dataset $D --prompt few_evidence --readout logprob   # (c) LLM attributor
+uv run diag-attrib oracle --dataset $D --shapley 40                             # (d) oracle replay
+uv run diag-attrib report --dataset $D --out docs/results                       # all methods, tables + figures
+```
+
+The rule and logistic baselines, (a) and (b), are fitted inside `report`. Results from `llm` and
+`oracle` are cached, so `report` can be re-run without new LLM calls. The output is
+`docs/results/results.md`.
+
+### 4.7 Demos (optional)
+
+**How it works.** `demo` walks one failed episode through the whole pipeline in the terminal. It
+shows the instruction, the retrieved chunks and the navigator's choice, re-runs the navigator live,
+then runs all four attributors (fitting (a) and (b) on the other scene folds). Only at the end does it
+reveal what was injected and the ground-truth labels, and it saves a map of the episode to
+`docs/results/demo_<episode>.png`. `sim-demo` replays the same episode in Gazebo with a TIAGo robot in that episode's
+scene. In phase 1 the robot drives to the navigator's wrong choice. In phase 2 the error the logistic
+attributor ranks first is fixed with its oracle, the navigator is re-run, and the robot drives to the
+new choice. The run is saved as `docs/results/sim_demo_<episode>.gif`.
+
+
+```bash
+uv run diag-attrib demo --dataset $D --episode ep00320              # one failed episode, live in the terminal (~20 s)
+
+hydra_ws/src/hydra_aws_sim/scripts/setup_tiago.sh                   # once: fetch the TIAGo robot model
+uv run diag-attrib sim-demo --dataset $D --episode ep00320          # replay it in Gazebo with TIAGo (~3 min)
+```
+
+Episode IDs differ between datasets; `--random N` picks a random failed episode. See
+[Error attribution](#error-attribution-stage-5) for the Gazebo demo's options.
+
 ### Launch arguments
+
+Arguments of `aws_small_house.launch.py` (used directly or through `run_tour.sh`):
 
 | Argument | Default | Description |
 |---|---|---|
@@ -133,6 +349,7 @@ What happens:
 | `speed` | `0.35` | Linear speed (m/s) |
 | `waypoints` | `config/tour_waypoints.yaml` | `(x, y)` waypoints in the world frame, visited in order |
 | `world` | `worlds/small_house_hydra.sdf` | World file |
+| `map_yaml` | AWS lidar map | 2D map the tour driver plans on |
 | `log_path` | `~/.hydra/aws_small_house` | Hydra output directory |
 
 ### Manual driving
@@ -153,10 +370,10 @@ rig is still spawned but stays still. Run from the repo root:
 
 ```bash
 source /opt/ros/jazzy/setup.bash && source hydra_ws/install/setup.bash
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml gui:=true run_hydra:=false drive:=false rviz:=false
+ros2 launch hydra_aws_sim aws_small_house.launch.py gui:=true run_hydra:=false drive:=false rviz:=false
 
 # a scene variant instead (build it first: uv run diag-scene build v003); world:= needs an absolute path
-ros2 launch hydra_aws_sim aws_small_house.launch.yaml world:=$PWD/dataset/scenes/v003/world.sdf \
+ros2 launch hydra_aws_sim aws_small_house.launch.py world:=$PWD/dataset/scenes/v003/world.sdf \
     gui:=true run_hydra:=false drive:=false rviz:=false
 ```
 
@@ -316,7 +533,7 @@ You can also pass one-off overrides through `hydra.launch.yaml`'s `extra_yaml` a
 | Hydra logs many `TF_OLD_DATA` / "arrived out of order" warnings | Another sim is publishing on the same topics, usually one left over from an earlier run. Kill stray `gz sim` / `parameter_bridge` processes, or give each run its own `ROS_DOMAIN_ID` **and** `GZ_PARTITION` |
 | No output in `~/.hydra/aws_small_house` | Hydra only saves on a clean shutdown. Stop with Ctrl-C or SIGINT (e.g. `timeout -s INT ...`), not SIGKILL |
 | `Could not resolve file ../../../../photos/*.jpg` | Harmless. Upstream texture paths are broken, so paintings show without their photos. Geometry and labels are unaffected |
-| `small_house.launch.py` from the AWS package fails | That launch file is for Gazebo Classic. Use `hydra_aws_sim aws_small_house.launch.yaml` |
+| `small_house.launch.py` from the AWS package fails | That launch file is for Gazebo Classic. Use `hydra_aws_sim aws_small_house.launch.py` |
 | `package 'ros_gz_sim' not found` when launching | `sudo apt install ros-jazzy-ros-gz` (§1) |
 | `package 'aws_robomaker_small_house_world' not found` | `hydra_ws/src/aws_small_house` was never cloned (§2) |
 | `gz sdf -k world.sdf` reports `Unable to find uri[model://...]` for every model | `gz sdf` does not read `GZ_SIM_RESOURCE_PATH`. Set `SDF_PATH=hydra_ws/src/hydra_aws_sim/models:hydra_ws/src/aws_small_house/models` |
