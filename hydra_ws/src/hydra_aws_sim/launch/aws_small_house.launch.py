@@ -37,6 +37,7 @@ def generate_launch_description():
     waypoints = LaunchConfiguration("waypoints")
     log_path = LaunchConfiguration("log_path")
     map_yaml = LaunchConfiguration("map_yaml")
+    headless_rendering = LaunchConfiguration("headless_rendering")
 
     args = [
         DeclareLaunchArgument("gui", default_value="false", description="Show the Gazebo GUI"),
@@ -68,6 +69,12 @@ def generate_launch_description():
             ),
             description="2D map the tour driver plans on",
         ),
+        DeclareLaunchArgument(
+            "headless_rendering",
+            default_value="true",
+            description="Without the GUI, render through EGL devices (no display needed). Set false on "
+            "WSL2: its GPU is only reachable through the WSLg display (Mesa d3d12)",
+        ),
     ]
 
     # fixed ShoeRack model first, then the upstream AWS models
@@ -89,7 +96,13 @@ def generate_launch_description():
             "gz_args": IfElseSubstitution(
                 gui,
                 if_value=["-r ", world],
-                else_value=["-s -r --headless-rendering ", world],
+                else_value=[
+                    "-s -r ",
+                    IfElseSubstitution(
+                        headless_rendering, if_value="--headless-rendering ", else_value=""
+                    ),
+                    world,
+                ],
             ),
             "on_exit_shutdown": "true",
         }.items(),

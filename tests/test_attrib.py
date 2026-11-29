@@ -73,6 +73,9 @@ def v1():
     missing = sorted(s for s in scenes if not scene_dsg_path(s).exists())
     if missing:
         pytest.skip(f"dataset_v1 needs the DSGs of {missing} (rebuild them with run_variants.sh)")
+    stale = sorted(s for s in scenes if scene_dsg_path(s).stat().st_mtime > p.stat().st_mtime)
+    if stale:
+        pytest.skip(f"dataset_v1 predates the rebuilt DSGs of {stale} (node ids changed); regenerate it")
     graphs = {(s, m): load_dsg(scene_dsg_path(s), s, m) for s in scenes for m in ("hydra", "oracle")}
     return eps, graphs
 

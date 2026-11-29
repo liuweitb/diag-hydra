@@ -55,6 +55,13 @@ This document explains the reasoning behind each stage. Numbers are from `datase
   Every intermediate step is logged (query, retrieved chunks with scores, prompt, raw output,
   log-probs, choice, distance). Attribution works from this log.
 
+**Navigator model.** `llama3.2:3b` was chosen over `qwen2.5:3b` after running both on the same 172
+tasks (v000–v002) in both room modes. Llama was better on every measure: 4–6 points higher success
+(70.9% vs 66.9% with Hydra rooms, 91.3% vs 84.9% with oracle rooms), fewer LLM-reasoning failures, a
+stated confidence that actually varies (0.40–0.95 vs 0.80–1.00, more useful for attribution), and
+slightly lower latency (0.30 vs 0.34 s median). Qwen's typical mistake was picking the *reference*
+object ("the appliance near the desk" → the chair next to the desk).
+
 With no injected errors, the navigator succeeds 70.3% of the time with Hydra rooms and 89.2% with
 oracle rooms over the 13 scenes. Almost the entire gap comes from room segmentation.
 

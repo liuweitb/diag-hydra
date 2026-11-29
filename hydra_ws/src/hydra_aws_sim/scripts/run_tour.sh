@@ -16,12 +16,19 @@ CONSOLE="$LOG_PATH/launch_console.log"
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-$(( (RANDOM % 100) + 100 ))}
 export GZ_PARTITION=${GZ_PARTITION:-hydra_batch_$$}
 
+# On WSL2 the GPU is only reachable through the WSLg display, so render through it instead of EGL devices
+# (override with GZ_HEADLESS_RENDERING=true|false)
+if [ -z "${GZ_HEADLESS_RENDERING:-}" ]; then
+    grep -qi microsoft /proc/version 2>/dev/null && GZ_HEADLESS_RENDERING=false || GZ_HEADLESS_RENDERING=true
+fi
+
 MAP_ARG=()
 [ -f "$(dirname "$WORLD")/map.yaml" ] && MAP_ARG=(map_yaml:="$(dirname "$WORLD")/map.yaml")
 
-echo "[run_tour] world=$WORLD log=$LOG_PATH domain=$ROS_DOMAIN_ID partition=$GZ_PARTITION ${MAP_ARG[*]:-}"
+echo "[run_tour] world=$WORLD log=$LOG_PATH domain=$ROS_DOMAIN_ID partition=$GZ_PARTITION headless_rendering=$GZ_HEADLESS_RENDERING ${MAP_ARG[*]:-}"
 setsid ros2 launch hydra_aws_sim aws_small_house.launch.py \
-    rviz:=false gui:=false world:="$WORLD" log_path:="$LOG_PATH" "${MAP_ARG[@]}" > "$CONSOLE" 2>&1 &
+    rviz:=false gui:=false headless_rendering:=$GZ_HEADLESS_RENDERING \
+    world:="$WORLD" log_path:="$LOG_PATH" "${MAP_ARG[@]}" > "$CONSOLE" 2>&1 &
 PID=$!
 PGID=$(ps -o pgid= "$PID" | tr -d ' ')
 

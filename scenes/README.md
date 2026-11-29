@@ -70,6 +70,32 @@ Task instructions, the oracle scene graph and the error labels all use these per
 
 Only `scenes/` is tracked in git. `dataset/` is gitignored and can be regenerated at any time.
 
+## The current suite (13 scenes)
+
+`v000` is the unmodified house. `v001`–`v012` are curated room plans. Seven of them move at least one
+room to another region; the others rearrange the furniture inside the rooms.
+
+| Scene | Rooms moved | Layouts | Changed (new) | Removed |
+|---|---|---|---|---|
+| v000 | — | — | 0 | 0 |
+| v001 | dining room → west_north (old bedroom), bedroom → alcove, gym → west_south | + sofa faces TV | 26 | 0 |
+| v002 | living room → west_north, dining room → centre, bedroom → west_south only | + gym mirrored, fridge in the corner | 29 (1) | 0 |
+| v003 | — | twin beds, office corner in the gym, fridge in the corner, bedroom TV removed | 14 (5) | 2 |
+| v004 | — | bed faces north, sofa turned, gym mirrored, dining set in the living room | 24 (1) | 0 |
+| v005 | gym → west_south, dining room → alcove, bedroom → west_north only | + armchair, fridge in the corner | 15 (2) | 0 |
+| v006 | — | bed in the south half, sofa turned, fridge in the corner, gym ball removed | 15 (1) | 1 |
+| v007 | all: living room → west_north, gym → west_south, bedroom → alcove, dining room → centre | + fridge in the corner | 28 (1) | 0 |
+| v008 | dining room → west_north, bedroom → west_south | + armchair, office corner in the gym | 22 (4) | 0 |
+| v009 | — | bed on the west wall, sofa turned, gym mirrored, fridge in the corner | 21 (1) | 0 |
+| v010 | office → west_south, bedroom → west_north only | + sofa faces TV, gym mirrored, dining set in the living room | 23 (3) | 0 |
+| v011 | — | twin beds, armchair, dining set in the living room | 14 (3) | 1 |
+| v012 | dining room → west_north, bedroom → west_south | + gym mirrored, armchair, fridge in the corner, trash can moved | 25 (2) | 0 |
+
+"Changed" counts objects that moved (including things carried along, such as the tableware on a moved
+table), were added, or were duplicated. All 13 build with 0 problems. The remaining notes are a
+few objects more than 3 m from the camera tour, and tour waypoints that now have furniture on them.
+
+
 ---
 
 ## 0. One-time setup
