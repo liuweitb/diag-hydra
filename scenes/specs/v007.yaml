@@ -1,0 +1,9 @@
+id: v007
+description: "every room moved: living room in the west wing, gym south of it, bedroom in the alcove, dining room in the middle"
+layouts:
+  bedroom: alcove
+  living_room: west_lounge
+  gym: west_south
+  dining_room: centre
+  kitchen: fridge_corner
+ops: []

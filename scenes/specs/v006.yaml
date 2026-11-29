@@ -1,0 +1,8 @@
+id: v006
+description: "bed in the south half; sofa turned; fridge in the corner; exercise ball put away"
+layouts:
+  bedroom: bed_south
+  living_room: sofa_turned
+  kitchen: fridge_corner
+ops:
+  - {op: remove, model: Ball_01_001}

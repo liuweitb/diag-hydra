@@ -1,0 +1,8 @@
+id: v001
+description: "dining room where the bedroom was; bedroom in the north alcove; gym south of the partition; sofa faces the TV"
+layouts:
+  bedroom: alcove
+  dining_room: west_north
+  gym: west_south
+  living_room: sofa_faces_tv
+ops: []

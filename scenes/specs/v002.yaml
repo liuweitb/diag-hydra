@@ -1,0 +1,9 @@
+id: v002
+description: "living room moved to the west wing, bedroom south of the partition, dining room in the middle; gym mirrored; fridge in the corner"
+layouts:
+  bedroom: south_half
+  living_room: west_lounge
+  dining_room: centre
+  gym: mirrored
+  kitchen: fridge_corner
+ops: []

@@ -1,0 +1,205 @@
+# Curated room layouts of the AWS small house.
+#
+# The house is split into five fixed REGIONS (scenes/rooms.yaml):
+#   west_north  west wing north of the half-height partition (TV wall)   base: bedroom
+#   west_south  west wing south of the partition                         base: bedroom
+#   centre      open-plan middle                                         base: living room
+#   alcove      north alcove of the open plan                            base: gym
+#   east        east wing with the built-in kitchen counter              base: kitchen
+#
+# A layout furnishes a room FUNCTION (bedroom, dining room, ...) in one or more regions, so rooms can
+# move: `bedroom/alcove` puts the bedroom in the north alcove, `dining_room/west_north` puts a dining
+# room where the bedroom was. A variant (scenes/specs/<id>.yaml) picks at most one layout per function:
+#   * every region must be used by exactly one chosen layout (functions not named keep their `base`
+#     layout if its regions are still free)
+#   * bedroom, living room, kitchen and gym must exist (their furniture has to go somewhere)
+#   * two layouts must not move the same furniture: a room's layout brings ITS furniture along
+#     (bedroom/alcove moves the bed, nightstands, wardrobe and desk into the alcove), and the room that
+#     used to be there must be placed elsewhere by its own layout (gym/west_south takes the gym kit)
+# `diag-scene plans` lists every valid combination, `diag-scene compose` picks one at random.
+# Check a layout (inside a full house) with:
+#   uv run diag-scene preview-layout bedroom/alcove      -> dataset/layouts/bedroom__alcove.png
+#
+# Ops are the same as in a spec (see scenes/README.md). Coordinates: world frame, metres, yaw in rad.
+# `move` with `group:` places the group's FIRST member at x / y / yaw and keeps the others where they
+# are relative to it; objects resting on furniture (TV, tableware, photo frames) always come along.
+#
+# Wall faces: west wing W -9.3, E -2.7, N 3.05, S -5.51; partition faces y = -1.4 (north side) and
+# -1.54 (south side), x in [-8.36, -3.88]; centre S -5.51, W -2.46; alcove W -2.3, E 4.66, N 5.46;
+# east N 3.05, E 9.3, S -5.51. The curtain covers the west wall for y in [-1.0, 1.43] (0.2 m deep).
+
+groups:                     # first member = anchor
+  bed_set: [Bed_01_001, NightStand_01_001, NightStand_01_002]
+  study_set: [ReadingDesk_01_001, ChairA_01_005]
+  sofa_set: [SofaC_01_001, CoffeeTable_01_001, Carpet_01_001]
+  tv_set: [TVCabinet_01_001]
+  dining_set: [KitchenTable_01_001, ChairA_01_001, ChairA_01_002, ChairA_01_003, ChairA_01_004]
+  balcony_set: [BalconyTable_01_001, ChairD_01_001, ChairD_01_002]
+  gym_set: [FitnessEquipment_01_001, Dumbbell_01_001]
+
+layouts:
+  bedroom:
+    base:
+      regions: [west_north, west_south]
+      description: "as in the AWS house: bed against the north wall of the west wing"
+    bed_west:
+      regions: [west_north, west_south]
+      description: "bed with its headboard against the west wall (under the window), desk moved to the north wall"
+      ops:
+        - {op: move, group: bed_set, x: -8.08, y: 0.2, yaw: 1.5708}
+        - {op: move, group: study_set, x: -6.0, y: 2.76, yaw: -1.5708}
+        - {op: move, model: Trash_01_002, x: -5.15, y: 2.85}
+    bed_south:
+      regions: [west_north, west_south]
+      description: "bed moved to the south half of the wing (headboard on the south wall, painting above it); a chair now faces the TV"
+      ops:
+        - {op: move, group: bed_set, x: -5.78, y: -4.425, yaw: 3.1416}
+        - {op: move, model: PortraitE_01, z: 1.35}
+        - {op: move, model: ChairD_01_003, x: -6.2, y: -0.3, yaw: -1.5708}
+        - {op: move, model: Ball_01_003, x: -4.0, y: 2.2}
+    bed_faces_north:
+      regions: [west_north, west_south]
+      description: "headboard against the partition wall, TV re-hung on the north wall facing the bed"
+      ops:
+        - {op: move, group: bed_set, x: -6.2, y: -0.30, yaw: 3.1416}
+        - {op: move, model: TV_02_001, x: -6.2, y: 3.02, yaw: 1.5708}
+    twin_beds:
+      regions: [west_north, west_south]
+      description: "kids' room: two beds against the north wall sharing one nightstand, desk moved to the south half"
+      ops:
+        - {op: move, group: study_set, x: -9.01, y: -3.2}
+        - {op: move, model: Bed_01_001, x: -8.15}
+        - {op: move, model: NightStand_01_001, x: -6.65, y: 2.79}
+        - {op: remove, model: NightStand_01_002}
+        - {op: duplicate, model: Bed_01_001, x: -5.2, y: 2.03, yaw: 0}
+        - {op: move, model: Trash_01_002, x: -8.95, y: -4.3}
+    north_half:
+      regions: [west_north]
+      description: "bedroom only north of the partition (furniture as in the AWS house); the south half becomes another room"
+    south_half:
+      regions: [west_south]
+      description: "bedroom moved south of the partition: bed on the south wall, wardrobe against the partition, desk on the east wall"
+      ops:
+        - {op: move, group: bed_set, x: -5.78, y: -4.425, yaw: 3.1416}
+        - {op: move, model: PortraitE_01, z: 1.35}
+        - {op: move, model: Wardrobe_01_001, x: -7.6, y: -1.89, yaw: 0}
+        - {op: move, group: study_set, x: -2.99, y: -3.6, yaw: 3.1416}
+        - {op: move, model: Ball_01_003, x: -8.8, y: -2.4}
+    alcove:
+      regions: [alcove]
+      description: "bedroom moved to the north alcove: bed under the north windows, wardrobe on the west wall, desk on the east wall"
+      ops:
+        - {op: move, group: bed_set, x: 1.2, y: 4.36, yaw: 0}
+        - {op: move, model: Wardrobe_01_001, x: -1.95, y: 4.6, yaw: 1.5708}
+        - {op: move, group: study_set, x: 4.37, y: 4.4, yaw: 3.1416}
+        - {op: move, model: Trash_01_002, x: 4.3, y: 3.45}
+
+  living_room:
+    base:
+      regions: [centre]
+      description: "as in the AWS house: corner sofa and coffee table in the middle, TV on the south wall"
+    sofa_faces_tv:
+      regions: [centre]
+      description: "corner sofa turned around so one side faces the TV, coffee table in front of it"
+      ops:
+        - {op: move, group: sofa_set, dyaw: 3.1416}
+    sofa_turned:
+      regions: [centre]
+      description: "corner sofa rotated 90 deg clockwise (seats face south and east)"
+      ops:
+        - {op: move, group: sofa_set, dyaw: -1.5708}
+    armchair:
+      regions: [centre]
+      description: "an armchair added across the coffee table from the sofa"
+      ops:
+        - {op: add, uri: SofaB_01, x: 3.0, y: -2.8, yaw: 3.1416}
+    west_lounge:
+      regions: [west_north]
+      description: "living room moved to the west wing: corner sofa facing the TV on the partition wall"
+      ops:
+        - {op: move, group: sofa_set, x: -5.3, y: 1.3, yaw: -1.5708}
+
+  gym:
+    base:
+      regions: [alcove]
+      description: "as in the AWS house: fitness equipment and a balcony table set in the north alcove"
+    mirrored:
+      regions: [alcove]
+      description: "mirrored: equipment, ball and carpet on the west side, balcony table set on the east side"
+      ops:
+        - {op: move, group: balcony_set, x: 2.86}
+        - {op: move, group: gym_set, x: -1.12, yaw: 3.1416}
+        - {op: move, model: Ball_01_001, x: -1.2, y: 4.7}
+        - {op: move, model: Carpet_01_002, x: -0.49}
+    office_corner:
+      regions: [alcove]
+      description: "a desk, chair and trash can by the west window; balcony table set shifted east"
+      ops:
+        - {op: move, group: balcony_set, x: 1.2}
+        - {op: add, uri: ReadingDesk_01, x: -2.01, y: 3.9, yaw: 0}
+        - {op: add, uri: ChairA_01, x: -1.3, y: 3.76, yaw: 0}
+        - {op: add, uri: Trash_01, x: -2.0, y: 3.0}
+    west_south:
+      regions: [west_south]
+      description: "gym moved south of the bedroom partition: equipment on the carpet, balcony table set by the west window"
+      ops:
+        - {op: move, model: Carpet_01_002, x: -6.0, y: -3.5, yaw: 1.5708}
+        - {op: move, group: gym_set, x: -5.0, y: -3.8, yaw: 0}
+        - {op: move, model: Ball_01_001, x: -3.4, y: -2.2}
+        - {op: move, group: balcony_set, x: -8.6, y: -2.9, yaw: 1.5708}
+
+  kitchen:
+    base:
+      regions: [east]
+      description: "as in the AWS house: dining table in the kitchen"
+    table_rotated:
+      regions: [east]
+      description: "dining table turned 90 deg (long side north-south) towards the east window"
+      ops:
+        - {op: move, group: dining_set, x: 7.2, y: 0.9, yaw: 0}
+    fridge_corner:
+      regions: [east]
+      description: "fridge moved to the north-east corner, trash can by the counter"
+      ops:
+        - {op: move, model: Refrigerator_01_001, x: 8.73, y: 2.6, yaw: 0}
+        - {op: add, uri: Trash_01, x: 5.2, y: -2.6}
+    dining_in_living:
+      regions: [east]
+      description: "open plan: the dining set moved into the living room's north-east corner; trash can by the fridge"
+      ops:
+        - {op: move, group: dining_set, x: 3.3, y: 0.7}
+        - {op: add, uri: Trash_01, x: 8.9, y: -1.9}
+
+  dining_room:
+    west_north:
+      regions: [west_north]
+      description: "dining room where the bedroom was: dining set in the middle of the west wing's north half"
+      ops:
+        - {op: move, group: dining_set, x: -6.3, y: 0.5}
+    alcove:
+      regions: [alcove]
+      description: "dining room in the north alcove, table under the chandelier"
+      ops:
+        - {op: move, group: dining_set, x: 1.2, y: 4.0}
+    centre:
+      regions: [centre]
+      description: "dining room in the open-plan middle (the living room moved elsewhere); the TV cabinet stays as a sideboard"
+      ops:
+        - {op: move, group: dining_set, x: 0.8, y: -1.6}
+
+  office:
+    west_south:
+      regions: [west_south]
+      description: "study south of the partition: desk under the west window, armchair and trash can"
+      ops:
+        - {op: move, group: study_set, x: -9.01, y: -2.6, yaw: 0}
+        - {op: add, uri: SofaB_01, x: -5.2, y: -4.7, yaw: 1.5708}
+        - {op: add, uri: Trash_01, x: -9.0, y: -3.5}
+    alcove:
+      regions: [alcove]
+      description: "office in the north alcove: desk under the north window, armchair, trash can"
+      ops:
+        - {op: add, uri: ReadingDesk_01, x: -1.0, y: 5.17, yaw: -1.5708}
+        - {op: add, uri: ChairA_01, x: -1.0, y: 4.45, yaw: -1.5708}
+        - {op: add, uri: SofaB_01, x: 3.5, y: 3.6, yaw: 3.1416}
+        - {op: add, uri: Trash_01, x: -0.2, y: 5.2}

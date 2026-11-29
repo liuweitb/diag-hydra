@@ -1,0 +1,7 @@
+id: v011
+description: "twin beds; armchair; dining in the living room"
+layouts:
+  bedroom: twin_beds
+  living_room: armchair
+  kitchen: dining_in_living
+ops: []

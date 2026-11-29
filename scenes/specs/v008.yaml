@@ -1,0 +1,8 @@
+id: v008
+description: "bedroom south of the partition, dining room north of it; armchair; office corner in the gym"
+layouts:
+  bedroom: south_half
+  dining_room: west_north
+  living_room: armchair
+  gym: office_corner
+ops: []

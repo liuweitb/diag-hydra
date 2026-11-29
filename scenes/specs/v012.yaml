@@ -1,0 +1,10 @@
+id: v012
+description: "bedroom south of the partition, dining room north of it; gym mirrored; armchair; fridge in the corner; trash can next to the sofa"
+layouts:
+  bedroom: south_half
+  dining_room: west_north
+  gym: mirrored
+  living_room: armchair
+  kitchen: fridge_corner
+ops:
+  - {op: move, model: Trash_01_001, x: -1.25, y: -0.4}

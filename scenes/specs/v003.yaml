@@ -1,0 +1,8 @@
+id: v003
+description: "kids' room with twin beds; office corner in the gym; fridge in the corner; bedroom TV removed"
+layouts:
+  bedroom: twin_beds
+  gym: office_corner
+  kitchen: fridge_corner
+ops:
+  - {op: remove, model: TV_02_001}

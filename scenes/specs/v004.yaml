@@ -1,0 +1,8 @@
+id: v004
+description: "bed faces north; sofa turned; gym mirrored; dining in the living room"
+layouts:
+  bedroom: bed_faces_north
+  living_room: sofa_turned
+  gym: mirrored
+  kitchen: dining_in_living
+ops: []

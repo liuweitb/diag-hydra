@@ -1,0 +1,9 @@
+id: v005
+description: "bedroom only north of the partition, gym south of it; dining room in the alcove; armchair; fridge in the corner"
+layouts:
+  bedroom: north_half
+  gym: west_south
+  dining_room: alcove
+  living_room: armchair
+  kitchen: fridge_corner
+ops: []

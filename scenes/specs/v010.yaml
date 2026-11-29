@@ -1,0 +1,9 @@
+id: v010
+description: "bedroom north of the partition with a study south of it; sofa faces the TV; gym mirrored; dining in the living room"
+layouts:
+  bedroom: north_half
+  office: west_south
+  living_room: sofa_faces_tv
+  gym: mirrored
+  kitchen: dining_in_living
+ops: []
